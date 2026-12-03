@@ -6,6 +6,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from ..config import settings
 from .binance_service import HEADERS
+from .wall_persistence_tracker import wall_persistence_tracker
 
 logger = logging.getLogger("liquidity_matrix_service")
 
@@ -323,9 +324,17 @@ class LiquidityMatrixService:
         elif imbalance_ratio <= 0.80:
             dominant_pressure = "INSTITUTIONAL_SELL_WALL"
 
+        # Evaluate wall persistence (Real vs Spoofing) for institutional bins
+        tracked_ask_bins = wall_persistence_tracker.evaluate_walls(
+            sym, market_clean, "ASK", ask_bins, price_key="mid_price", usd_key="inst_usd"
+        )
+        tracked_bid_bins = wall_persistence_tracker.evaluate_walls(
+            sym, market_clean, "BID", bid_bins, price_key="mid_price", usd_key="inst_usd"
+        )
+
         # Combine matrix rows for display: Highest Ask down to Lowest Bid
         formatted_rows = []
-        for b in reversed(ask_bins):
+        for b in reversed(tracked_ask_bins):
             dist = round(((b["mid_price"] - current_price) / current_price) * 100.0, 2)
             formatted_rows.append({
                 "price": b["mid_price"],
@@ -338,10 +347,13 @@ class LiquidityMatrixService:
                 "retail_count": b["retail_count"],
                 "has_stop_loss": b["sl_cluster_usd"] > 0,
                 "sl_usd": round(b["sl_cluster_usd"], 2),
-                "sl_tier": b["sl_tier"]
+                "sl_tier": b["sl_tier"],
+                "wall_status": b.get("wall_status", "NEW"),
+                "age_sec": b.get("age_sec", 0),
+                "wall_badge": b.get("wall_badge", "⏳ BARU")
             })
 
-        for b in bid_bins:
+        for b in tracked_bid_bins:
             dist = round(((b["mid_price"] - current_price) / current_price) * 100.0, 2)
             formatted_rows.append({
                 "price": b["mid_price"],
@@ -354,7 +366,10 @@ class LiquidityMatrixService:
                 "retail_count": b["retail_count"],
                 "has_stop_loss": b["sl_cluster_usd"] > 0,
                 "sl_usd": round(b["sl_cluster_usd"], 2),
-                "sl_tier": b["sl_tier"]
+                "sl_tier": b["sl_tier"],
+                "wall_status": b.get("wall_status", "NEW"),
+                "age_sec": b.get("age_sec", 0),
+                "wall_badge": b.get("wall_badge", "⏳ BARU")
             })
 
         result = {

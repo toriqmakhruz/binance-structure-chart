@@ -3035,9 +3035,11 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
           ctx.setLineDash([])
 
           ctx.font = 'bold 9px monospace'
-          const wallTxt = `🐋 WHALE BID WALL: $${bidWall.price.toLocaleString()} ($${(bidWall.usd_value / 1e6).toFixed(1)}M limit)`
+          const bidBadge = bidWall.wall_badge ? ` [${bidWall.wall_badge}]` : ''
+          const wallTxt = `🐋 WHALE BID WALL: $${bidWall.price.toLocaleString()} ($${(bidWall.usd_value / 1e6).toFixed(1)}M)${bidBadge}`
           const wallW = ctx.measureText(wallTxt).width + 10
           const wallH = 15
+          const isBidSpoof = bidWall.wall_status === 'SPOOF'
           labelItems.push({
             id: 'bid_wall',
             actualY: yBid,
@@ -3047,11 +3049,11 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
             tagX: Math.max(10, maxChartX - wallW - 8),
             font: 'bold 9px monospace',
             text: wallTxt,
-            bg: 'rgba(8, 47, 73, 0.92)',
-            border: '#06b6d4',
-            textCol: '#bae6fd',
+            bg: isBidSpoof ? 'rgba(59, 7, 100, 0.88)' : 'rgba(8, 47, 73, 0.92)',
+            border: isBidSpoof ? '#c084fc' : '#06b6d4',
+            textCol: isBidSpoof ? '#e9d5ff' : '#bae6fd',
             lineWidth: 1.0,
-            connectorColor: '#06b6d4',
+            connectorColor: isBidSpoof ? '#c084fc' : '#06b6d4',
           })
         }
       }
@@ -3071,9 +3073,11 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
           ctx.setLineDash([])
 
           ctx.font = 'bold 9px monospace'
-          const wallTxt = `🐋 WHALE ASK WALL: $${askWall.price.toLocaleString()} ($${(askWall.usd_value / 1e6).toFixed(1)}M limit)`
+          const askBadge = askWall.wall_badge ? ` [${askWall.wall_badge}]` : ''
+          const wallTxt = `🐋 WHALE ASK WALL: $${askWall.price.toLocaleString()} ($${(askWall.usd_value / 1e6).toFixed(1)}M)${askBadge}`
           const wallW = ctx.measureText(wallTxt).width + 10
           const wallH = 15
+          const isAskSpoof = askWall.wall_status === 'SPOOF'
           labelItems.push({
             id: 'ask_wall',
             actualY: yAsk,
@@ -3083,11 +3087,11 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
             tagX: Math.max(10, maxChartX - wallW - 8),
             font: 'bold 9px monospace',
             text: wallTxt,
-            bg: 'rgba(69, 26, 3, 0.92)',
-            border: '#f59e0b',
-            textCol: '#fde68a',
+            bg: isAskSpoof ? 'rgba(59, 7, 100, 0.88)' : 'rgba(69, 26, 3, 0.92)',
+            border: isAskSpoof ? '#c084fc' : '#f59e0b',
+            textCol: isAskSpoof ? '#e9d5ff' : '#fde68a',
             lineWidth: 1.0,
-            connectorColor: '#f59e0b',
+            connectorColor: isAskSpoof ? '#c084fc' : '#f59e0b',
           })
         }
       }

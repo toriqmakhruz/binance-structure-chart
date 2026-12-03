@@ -6,6 +6,7 @@ import logging
 from typing import Dict, Any, List, Optional, Tuple
 from ..config import settings
 from .binance_service import HEADERS
+from .wall_persistence_tracker import wall_persistence_tracker
 
 logger = logging.getLogger("market_xray_service")
 
@@ -384,6 +385,11 @@ class MarketXrayService:
             confidence = 75
             intent_description = f"Dinding jual paus tebal di ${top_whale_ask['price']} menekan kenaikan harga."
 
+        tracked_bids = wall_persistence_tracker.evaluate_walls(sym, market_clean, "BID", whale_bids[:5])
+        tracked_asks = wall_persistence_tracker.evaluate_walls(sym, market_clean, "ASK", whale_asks[:5])
+        top_bid_meta = tracked_bids[0] if tracked_bids else {"wall_status": "NEW", "age_sec": 0, "wall_badge": "⏳ BARU"}
+        top_ask_meta = tracked_asks[0] if tracked_asks else {"wall_status": "NEW", "age_sec": 0, "wall_badge": "⏳ BARU"}
+
         result = {
             "symbol": sym,
             "market": market_clean,
@@ -419,28 +425,40 @@ class MarketXrayService:
                 "top_bid_wall": {
                     "price": round(top_whale_bid["price"], 2),
                     "usd_value": round(top_whale_bid["usd"], 2),
-                    "distance_pct": round(((top_whale_bid["price"] - current_price) / current_price) * 100.0, 2)
+                    "distance_pct": round(((top_whale_bid["price"] - current_price) / current_price) * 100.0, 2),
+                    "wall_status": top_bid_meta.get("wall_status", "NEW"),
+                    "age_sec": top_bid_meta.get("age_sec", 0),
+                    "wall_badge": top_bid_meta.get("wall_badge", "⏳ BARU")
                 },
                 "top_ask_wall": {
                     "price": round(top_whale_ask["price"], 2),
                     "usd_value": round(top_whale_ask["usd"], 2),
-                    "distance_pct": round(((top_whale_ask["price"] - current_price) / current_price) * 100.0, 2)
+                    "distance_pct": round(((top_whale_ask["price"] - current_price) / current_price) * 100.0, 2),
+                    "wall_status": top_ask_meta.get("wall_status", "NEW"),
+                    "age_sec": top_ask_meta.get("age_sec", 0),
+                    "wall_badge": top_ask_meta.get("wall_badge", "⏳ BARU")
                 },
                 "bid_walls": [
                     {
                         "price": round(w["price"], 2),
                         "usd_value": round(w["usd"], 2),
-                        "distance_pct": round(((w["price"] - current_price) / current_price) * 100.0, 2)
+                        "distance_pct": round(((w["price"] - current_price) / current_price) * 100.0, 2),
+                        "wall_status": w.get("wall_status", "NEW"),
+                        "age_sec": w.get("age_sec", 0),
+                        "wall_badge": w.get("wall_badge", "⏳ BARU")
                     }
-                    for w in whale_bids[:5]
+                    for w in tracked_bids
                 ],
                 "ask_walls": [
                     {
                         "price": round(w["price"], 2),
                         "usd_value": round(w["usd"], 2),
-                        "distance_pct": round(((w["price"] - current_price) / current_price) * 100.0, 2)
+                        "distance_pct": round(((w["price"] - current_price) / current_price) * 100.0, 2),
+                        "wall_status": w.get("wall_status", "NEW"),
+                        "age_sec": w.get("age_sec", 0),
+                        "wall_badge": w.get("wall_badge", "⏳ BARU")
                     }
-                    for w in whale_asks[:5]
+                    for w in tracked_asks
                 ],
                 "total_inst_bids_usd": round(total_inst_bids, 2),
                 "total_inst_asks_usd": round(total_inst_asks, 2)

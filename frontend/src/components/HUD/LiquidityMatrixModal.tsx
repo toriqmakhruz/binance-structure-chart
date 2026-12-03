@@ -361,11 +361,26 @@ export const LiquidityMatrixModal: React.FC<LiquidityMatrixModalProps> = ({
                       <div className="col-span-1 text-right text-slate-400 text-[10.5px] font-mono relative z-10">
                         +{row.distance_pct}%
                       </div>
-                      <div className="col-span-3 text-right font-mono relative z-10">
+                      <div className="col-span-3 text-right font-mono relative z-10 flex items-center justify-end gap-1">
                         {row.inst_usd >= 50000 ? (
-                          <span className="font-extrabold text-amber-300 bg-amber-950/50 px-1.5 py-0.5 rounded border border-amber-800/40">
-                            🐋 {formatMillions(row.inst_usd)} ({row.whale_count})
-                          </span>
+                          <>
+                            {(row as any).wall_badge && (
+                              <span
+                                className={`text-[9px] px-1 py-0.5 rounded border font-bold ${
+                                  (row as any).wall_status === 'PERSISTENT'
+                                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                                    : (row as any).wall_status === 'SPOOF'
+                                      ? 'bg-purple-950/60 text-purple-300 border-purple-700/50'
+                                      : 'bg-slate-800/70 text-slate-400 border-slate-700/50'
+                                }`}
+                              >
+                                {(row as any).wall_badge}
+                              </span>
+                            )}
+                            <span className="font-extrabold text-amber-300 bg-amber-950/50 px-1.5 py-0.5 rounded border border-amber-800/40">
+                              🐋 {formatMillions(row.inst_usd)} ({row.whale_count})
+                            </span>
+                          </>
                         ) : (
                           <span className="text-slate-500">-</span>
                         )}
@@ -429,11 +444,26 @@ export const LiquidityMatrixModal: React.FC<LiquidityMatrixModalProps> = ({
                       <div className="col-span-1 text-right text-slate-400 text-[10.5px] font-mono relative z-10">
                         {row.distance_pct}%
                       </div>
-                      <div className="col-span-3 text-right font-mono relative z-10">
+                      <div className="col-span-3 text-right font-mono relative z-10 flex items-center justify-end gap-1">
                         {row.inst_usd >= 50000 ? (
-                          <span className="font-extrabold text-amber-300 bg-amber-950/50 px-1.5 py-0.5 rounded border border-amber-800/40">
-                            🐋 {formatMillions(row.inst_usd)} ({row.whale_count})
-                          </span>
+                          <>
+                            {(row as any).wall_badge && (
+                              <span
+                                className={`text-[9px] px-1 py-0.5 rounded border font-bold ${
+                                  (row as any).wall_status === 'PERSISTENT'
+                                    ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                                    : (row as any).wall_status === 'SPOOF'
+                                      ? 'bg-purple-950/60 text-purple-300 border-purple-700/50'
+                                      : 'bg-slate-800/70 text-slate-400 border-slate-700/50'
+                                }`}
+                              >
+                                {(row as any).wall_badge}
+                              </span>
+                            )}
+                            <span className="font-extrabold text-amber-300 bg-amber-950/50 px-1.5 py-0.5 rounded border border-amber-800/40">
+                              🐋 {formatMillions(row.inst_usd)} ({row.whale_count})
+                            </span>
+                          </>
                         ) : (
                           <span className="text-slate-500">-</span>
                         )}

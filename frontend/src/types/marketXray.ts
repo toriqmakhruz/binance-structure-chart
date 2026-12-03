@@ -11,6 +11,9 @@ export interface WhaleWall {
   price: number;
   usd_value: number;
   distance_pct: number;
+  wall_status?: 'PERSISTENT' | 'SPOOF' | 'NEW';
+  age_sec?: number;
+  wall_badge?: string;
 }
 
 export interface MarketXrayTelemetry {
