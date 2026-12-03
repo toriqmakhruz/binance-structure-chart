@@ -2637,40 +2637,54 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
       }
 
       if (visibleBars.length > 0 && maxAbsDelta > 0) {
-        const stripCenterY = height - 42
-        const stripMaxH = 13
-        const barW = Math.max(2, Math.min(12, barSpacing * 0.62))
+        // Gunakan 88th-percentile + square-root scaling agar 1 candle spike tidak membuat candle lain gepeng
+        const sortedAbs = visibleBars.map((b) => Math.abs(b.netDeltaUsd)).sort((a, b) => a - b)
+        const p88Idx = Math.min(sortedAbs.length - 1, Math.floor(sortedAbs.length * 0.88))
+        const scaleRef = Math.max(1, sortedAbs[p88Idx] || maxAbsDelta)
+
+        const stripMaxH = 30
+        const stripCenterY = height - 60
+        const barW = Math.max(3, Math.min(20, barSpacing * 0.78))
 
         ctx.save()
 
+        // Latar halus strip agar batang volume Net Delta lebih kontras dan mudah dibaca
+        ctx.fillStyle = 'rgba(11, 14, 20, 0.45)'
+        ctx.fillRect(0, stripCenterY - stripMaxH - 2, maxChartX, stripMaxH * 2 + 4)
+
         // Garis tengah 0 Net Delta Strip
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)'
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)'
         ctx.lineWidth = 1
         ctx.beginPath()
         ctx.moveTo(0, stripCenterY)
         ctx.lineTo(maxChartX, stripCenterY)
         ctx.stroke()
 
-        // Gambar mini histogram Net Delta & label angka jika ruang cukup
+        // Gambar histogram Net Delta yang jelas & tebal
         for (let j = 0; j < visibleBars.length; j++) {
           const vb = visibleBars[j]
-          const normH = Math.max(2, (Math.abs(vb.netDeltaUsd) / maxAbsDelta) * stripMaxH)
+          const ratio = Math.min(1, Math.abs(vb.netDeltaUsd) / scaleRef)
+          const normH = Math.max(4, Math.sqrt(ratio) * stripMaxH)
           const isPos = vb.netDeltaUsd >= 0
 
           const rectY = isPos ? stripCenterY - normH : stripCenterY
           ctx.fillStyle = isPos
-            ? (vb.isHiddenAbsorption ? 'rgba(52, 211, 153, 0.95)' : 'rgba(16, 185, 129, 0.68)')
-            : (vb.isHiddenAbsorption ? 'rgba(251, 113, 133, 0.95)' : 'rgba(244, 63, 94, 0.68)')
+            ? (vb.isHiddenAbsorption ? 'rgba(52, 211, 153, 0.96)' : 'rgba(16, 185, 129, 0.84)')
+            : (vb.isHiddenAbsorption ? 'rgba(251, 113, 133, 0.96)' : 'rgba(244, 63, 94, 0.84)')
           ctx.fillRect(vb.x - barW / 2, rectY, barW, normH)
+
+          // Garis aksen terang di ujung batang agar terlihat tajam
+          ctx.fillStyle = isPos ? '#6ee7b7' : '#fda4af'
+          ctx.fillRect(vb.x - barW / 2, isPos ? rectY : rectY + normH - 1.5, barW, 1.5)
 
           if (vb.isHiddenAbsorption) {
             ctx.strokeStyle = '#facc15'
-            ctx.lineWidth = 1
+            ctx.lineWidth = 1.2
             ctx.strokeRect(vb.x - barW / 2, rectY, barW, normH)
           }
 
           // Tampilkan angka Net Delta ($) menempel di bawah candle saat zoomed-in
-          const showTextLabel = barSpacing >= 34 || (vb.idx >= candles.length - 10 && barSpacing >= 24)
+          const showTextLabel = barSpacing >= 28 || (vb.idx >= candles.length - 12 && barSpacing >= 18)
           if (showTextLabel && vb.yLow !== null) {
             const deltaLabel = `${vb.isHiddenAbsorption ? '⚡' : ''}${formatCompactDeltaUsd(vb.netDeltaUsd)}`
             ctx.font = vb.isHiddenAbsorption ? 'bold 8.5px "JetBrains Mono", monospace' : 'bold 8px "JetBrains Mono", monospace'
@@ -2681,11 +2695,11 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
             const pillY = Math.min(stripCenterY - stripMaxH - pillH - 4, vb.yLow + 6)
 
             if (pillY >= 14) {
-              ctx.fillStyle = 'rgba(11, 14, 20, 0.85)'
+              ctx.fillStyle = 'rgba(11, 14, 20, 0.88)'
               ctx.strokeStyle = vb.isHiddenAbsorption
                 ? '#facc15'
-                : (isPos ? 'rgba(16, 185, 129, 0.45)' : 'rgba(244, 63, 94, 0.45)')
-              ctx.lineWidth = 0.8
+                : (isPos ? 'rgba(16, 185, 129, 0.55)' : 'rgba(244, 63, 94, 0.55)')
+              ctx.lineWidth = 0.9
               ctx.beginPath()
               if (typeof (ctx as any).roundRect === 'function') {
                 ;(ctx as any).roundRect(pillX, pillY, pillW, pillH, 2.5)
@@ -2703,7 +2717,7 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
           }
         }
 
-        // Badge Ringkasan Live Candle Terakhir (selalu terlihat di kiri bawah di atas strip)
+        // Badge Ringkasan Live Candle Terakhir (selalu terlihat rapi di kiri bawah di atas strip)
         const liveBar = visibleBars[visibleBars.length - 1]
         if (liveBar && liveBar.isLive) {
           const isPos = liveBar.netDeltaUsd >= 0
@@ -2712,22 +2726,22 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
           const absTag = liveBar.isHiddenAbsorption ? ' • ⚡ABSORPTION' : ''
           const liveTxt = `🔬 Candle Live: Δ ${formatCompactDeltaUsd(liveBar.netDeltaUsd)} (${domPct.toFixed(0)}% ${domSide})${absTag}`
 
-          ctx.font = 'bold 9px "JetBrains Mono", monospace'
+          ctx.font = 'bold 9.5px "JetBrains Mono", monospace'
           const tw = ctx.measureText(liveTxt).width
-          const bx = 10
+          const bx = 12
           const by = stripCenterY - stripMaxH - 22
-          const bw = tw + 12
-          const bh = 16
+          const bw = tw + 14
+          const bh = 17
 
           if (by > 20) {
-            ctx.fillStyle = 'rgba(11, 15, 25, 0.90)'
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.92)'
             ctx.strokeStyle = liveBar.isHiddenAbsorption
               ? '#facc15'
-              : (isPos ? 'rgba(16, 185, 129, 0.55)' : 'rgba(244, 63, 94, 0.55)')
+              : (isPos ? 'rgba(16, 185, 129, 0.65)' : 'rgba(244, 63, 94, 0.65)')
             ctx.lineWidth = 1
             ctx.beginPath()
             if (typeof (ctx as any).roundRect === 'function') {
-              ;(ctx as any).roundRect(bx, by, bw, bh, 3.5)
+              ;(ctx as any).roundRect(bx, by, bw, bh, 4)
             } else {
               ctx.rect(bx, by, bw, bh)
             }
@@ -2737,7 +2751,7 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
             ctx.fillStyle = liveBar.isHiddenAbsorption ? '#fde047' : (isPos ? '#34d399' : '#fb7185')
             ctx.textAlign = 'left'
             ctx.textBaseline = 'middle'
-            ctx.fillText(liveTxt, bx + 6, by + bh / 2)
+            ctx.fillText(liveTxt, bx + 7, by + bh / 2)
           }
         }
 
