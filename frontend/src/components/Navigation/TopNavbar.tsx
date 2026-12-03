@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { formatPrice } from '../../utils/formatters'
 import { SetupMode } from '../../types/analysis'
+import { BtcAnchorBadge } from '../HUD/BtcAnchorBadge'
 
 export type StreamStatusType = 'LIVE' | 'CONNECTING' | 'RECONNECTING' | 'STALE' | 'OFFLINE'
 
@@ -231,6 +232,9 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
               ))}
             </select>
           </div>
+
+          {/* Live BTC Anchor Regime Pill (Anti-Counter-Trend Guard for Altcoins) */}
+          <BtcAnchorBadge market={market} />
 
           {/* Setup Action Button (Setup Terkunci / Open Posisi) */}
           <div className="hidden md:flex items-center shrink-0">
