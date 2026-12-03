@@ -4,6 +4,7 @@ import { LightweightChart } from './LightweightChart'
 import { PaneLayerDropdown } from './PaneLayerDropdown'
 import { WhaleSentimentHUD } from '../HUD/WhaleSentimentHUD'
 import { InTradeCopilotHUD } from '../HUD/InTradeCopilotHUD'
+import { BtcAnchorBadge } from '../HUD/BtcAnchorBadge'
 import { fetchAnalysis, defaultAppSettings } from '../../services/api'
 import { BinanceWsClient } from '../../services/binanceWs'
 import { calculateBarCountdown, BarCountdownResult } from '../../utils/formatters'
@@ -505,8 +506,11 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
             )}
           </div>
 
-          {/* Right: Sync Toggles (Hanya jika multi-chart) + Timeframe Dropdown */}
+          {/* Right: BTC Anchor Pill + Sync Toggles + Timeframe Dropdown */}
           <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
+            {(chartId === 'chart-1' || chartId === 'chart-main') && (
+              <BtcAnchorBadge market={market} />
+            )}
             {layout !== 'single' && onToggleSyncCrosshair && (
               <button
                 type="button"

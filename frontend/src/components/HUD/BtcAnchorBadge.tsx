@@ -77,16 +77,16 @@ export const BtcAnchorBadge: React.FC<BtcAnchorBadgeProps> = ({ market = 'future
   return (
     <div
       title={tooltip}
-      className={`hidden sm:flex items-center space-x-1.5 px-2 py-0.5 md:py-1 rounded-md border text-[10px] md:text-[11px] font-mono select-none shrink-0 cursor-help transition-all ${badgeClass}`}
+      className={`flex items-center space-x-1 px-1.5 py-0.5 rounded border text-[9.5px] sm:text-[10px] font-mono select-none shrink-0 cursor-help transition-all ${badgeClass}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
       <span className="font-extrabold text-[#f7931a]">₿</span>
       <span className="font-bold text-white">${formatPrice(price)}</span>
-      <span className={`text-[9.5px] font-bold ${chg30m >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+      <span className={`text-[9px] font-bold hidden md:inline ${chg30m >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
         {chg30m >= 0 ? '+' : ''}{chg30m.toFixed(2)}%
       </span>
-      <span className="text-slate-500 hidden lg:inline">•</span>
-      <span className="font-extrabold tracking-tight hidden lg:inline">{tag}</span>
+      <span className="text-slate-500 hidden sm:inline">•</span>
+      <span className="font-extrabold tracking-tight">{tag}</span>
     </div>
   )
 }
