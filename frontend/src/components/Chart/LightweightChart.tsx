@@ -19,7 +19,8 @@ import {
   DrawingItem,
   OpenInterestData,
   FundingRateData,
-  TrendStrengthMetrics
+  TrendStrengthMetrics,
+  TradePositionItem
 } from '../../types/analysis'
 import { AutoFibSettings, DEFAULT_AUTO_FIB_SETTINGS } from '../../types/fibonacci'
 import { VolumeProfileSettings, DEFAULT_VOLUME_PROFILE_SETTINGS } from '../../types/volumeProfile'
@@ -77,6 +78,7 @@ interface LightweightChartProps {
   market?: 'spot' | 'futures'
   onToggleLayer?: (key: keyof LayerVisibility) => void
   onOpenLiquidityMatrix?: () => void
+  activePosition?: (TradePositionItem & { accountMode?: 'demo' | 'live' }) | null
 }
 
 export const LightweightChart: React.FC<LightweightChartProps> = ({
@@ -107,7 +109,8 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
   openInterest,
   fundingRate,
   market = 'futures',
-  onToggleLayer
+  onToggleLayer,
+  activePosition = null
 }) => {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -5486,6 +5489,168 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
       }
     }
 
+    // G.5. Active Open Position Plan Lines (TradingView Style: Entry, SL, TP + Profit/Risk Zones)
+    if (
+      activePosition &&
+      activePosition.symbol?.toUpperCase() === symbol.toUpperCase() &&
+      activePosition.entryPrice > 0
+    ) {
+      const scaleW = chart.priceScale('right')?.width() || 65
+      const maxChartX = Math.max(40, width - scaleW)
+      const isLong = activePosition.side === 'LONG'
+      const entryP = activePosition.entryPrice
+      const slP = activePosition.stopLoss && activePosition.stopLoss > 0 ? activePosition.stopLoss : null
+      const tpP = activePosition.takeProfit && activePosition.takeProfit > 0 ? activePosition.takeProfit : null
+      const qty = Math.abs(activePosition.positionAmt || 0)
+      const liveP = candles.length > 0 ? candles[candles.length - 1].close : (activePosition.markPrice || entryP)
+      const margin = activePosition.margin && activePosition.margin > 0
+        ? activePosition.margin
+        : (entryP * qty) / Math.max(1, activePosition.leverage || 1)
+      const livePnl = qty > 0
+        ? (isLong ? liveP - entryP : entryP - liveP) * qty
+        : (activePosition.unrealizedProfit || 0)
+      const liveRoe = margin > 0 ? (livePnl / margin) * 100 : (activePosition.roePct || 0)
+      const modeTag = (activePosition.accountMode || (activePosition.is_simulated ? 'demo' : 'live')).toUpperCase()
+
+      const yEntry = series.priceToCoordinate(entryP)
+      const ySl = slP ? series.priceToCoordinate(slP) : null
+      const yTp = tpP ? series.priceToCoordinate(tpP) : null
+
+      ctx.save()
+
+      // 1. Subtle Translucent Profit Zone (Entry <-> TP) & Risk Zone (Entry <-> SL)
+      if (yEntry !== null && yTp !== null && Number.isFinite(yEntry) && Number.isFinite(yTp)) {
+        const topY = Math.min(yEntry, yTp)
+        const boxH = Math.abs(yTp - yEntry)
+        if (boxH > 1) {
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.08)'
+          ctx.fillRect(0, topY, maxChartX, boxH)
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.55)'
+          ctx.fillRect(maxChartX - 3, topY, 3, boxH)
+        }
+      }
+      if (yEntry !== null && ySl !== null && Number.isFinite(yEntry) && Number.isFinite(ySl)) {
+        const topY = Math.min(yEntry, ySl)
+        const boxH = Math.abs(ySl - yEntry)
+        if (boxH > 1) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.08)'
+          ctx.fillRect(0, topY, maxChartX, boxH)
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.55)'
+          ctx.fillRect(maxChartX - 3, topY, 3, boxH)
+        }
+      }
+
+      const drawPositionLine = (
+        yVal: number | null,
+        priceNum: number,
+        lineColor: string,
+        bgColor: string,
+        textColor: string,
+        labelText: string,
+        isDashed: boolean,
+        lineWidth = 1.5
+      ) => {
+        if (yVal === null || !Number.isFinite(yVal) || yVal < -10 || yVal > height + 10) return
+        ctx.beginPath()
+        ctx.strokeStyle = lineColor
+        ctx.lineWidth = lineWidth
+        if (isDashed) ctx.setLineDash([6, 4])
+        else ctx.setLineDash([])
+        ctx.moveTo(0, yVal)
+        ctx.lineTo(maxChartX, yVal)
+        ctx.stroke()
+        ctx.setLineDash([])
+
+        // Left-aligned Floating Plan Pill (clear of right-edge Whale labels)
+        ctx.font = 'bold 10px "JetBrains Mono", Menlo, monospace'
+        const tw = ctx.measureText(labelText).width
+        const pillW = tw + 14
+        const pillH = 18
+        const pillX = 14
+        const pillY = Math.max(4, Math.min(height - pillH - 22, yVal - pillH / 2))
+
+        ctx.fillStyle = bgColor
+        ctx.strokeStyle = lineColor
+        ctx.lineWidth = 1.1
+        ctx.beginPath()
+        if (typeof (ctx as any).roundRect === 'function') {
+          ;(ctx as any).roundRect(pillX, pillY, pillW, pillH, 4)
+        } else {
+          ctx.rect(pillX, pillY, pillW, pillH)
+        }
+        ctx.fill()
+        ctx.stroke()
+
+        ctx.fillStyle = textColor
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(labelText, pillX + 7, pillY + pillH / 2 + 0.5)
+
+        // Price Tag on Right Price Scale Edge
+        const pTag = `$${formatPrice(priceNum)}`
+        ctx.font = 'bold 9.5px "JetBrains Mono", Menlo, monospace'
+        const pTagW = Math.max(48, scaleW - 4)
+        const pTagH = 16
+        const pTagX = maxChartX + 2
+        const pTagY = Math.max(2, Math.min(height - pTagH - 22, yVal - pTagH / 2))
+        ctx.fillStyle = lineColor
+        ctx.beginPath()
+        if (typeof (ctx as any).roundRect === 'function') {
+          ;(ctx as any).roundRect(pTagX, pTagY, pTagW, pTagH, 3)
+        } else {
+          ctx.rect(pTagX, pTagY, pTagW, pTagH)
+        }
+        ctx.fill()
+        ctx.fillStyle = '#04070d'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(pTag, pTagX + pTagW / 2, pTagY + pTagH / 2 + 0.5)
+      }
+
+      // 2. Take Profit Line
+      if (tpP) {
+        const estTpUsd = qty > 0 ? (isLong ? tpP - entryP : entryP - tpP) * qty : 0
+        const tpTxt = `🏁 TP TARGET: $${formatPrice(tpP)}${estTpUsd > 0 ? ` (+$${estTpUsd.toFixed(2)})` : ''}`
+        drawPositionLine(yTp, tpP, '#10b981', 'rgba(6, 78, 59, 0.94)', '#a7f3d0', tpTxt, true, 1.4)
+      }
+
+      // 3. Stop Loss Line
+      if (slP) {
+        const estSlUsd = qty > 0 ? (isLong ? slP - entryP : entryP - slP) * qty : 0
+        const isBeSafe = estSlUsd >= 0
+        const slTxt = isBeSafe
+          ? `🛡️ SL+ AMAN: $${formatPrice(slP)} (+$${estSlUsd.toFixed(2)})`
+          : `🛡️ STOP LOSS: $${formatPrice(slP)} (-$${Math.abs(estSlUsd).toFixed(2)})`
+        drawPositionLine(
+          ySl,
+          slP,
+          isBeSafe ? '#10b981' : '#f43f5e',
+          isBeSafe ? 'rgba(6, 78, 59, 0.94)' : 'rgba(136, 19, 55, 0.94)',
+          isBeSafe ? '#a7f3d0' : '#fecdd3',
+          slTxt,
+          true,
+          1.4
+        )
+      }
+
+      // 4. Entry Line (drawn last so it sits cleanly on top)
+      const pnlSign = livePnl >= 0 ? '+' : '-'
+      const entryTxt = `● [${modeTag}] ${activePosition.side} ${activePosition.leverage || 10}x • ENTRY $${formatPrice(entryP)} • PnL ${pnlSign}$${Math.abs(livePnl).toFixed(2)} (${pnlSign}${Math.abs(liveRoe).toFixed(1)}%)`
+      const entryColor = livePnl >= 0 ? '#38bdf8' : '#fb923c'
+      drawPositionLine(
+        yEntry,
+        entryP,
+        entryColor,
+        livePnl >= 0 ? 'rgba(12, 74, 110, 0.96)' : 'rgba(124, 45, 18, 0.96)',
+        '#f8fafc',
+        entryTxt,
+        false,
+        1.8
+      )
+
+      ctx.restore()
+    }
+
     // H. Countdown to Bar Close (TradingView Style Price Line & Price Scale Countdown)
     if ((visibility.countdownBar ?? true) && candles && candles.length > 0) {
       const lastCandle = candles[candles.length - 1]
@@ -5656,7 +5821,8 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
     smartDivergenceSignals,
     visibility.sniperEntry,
     sniperTargets,
-    openInterest
+    openInterest,
+    activePosition
   ])
 
   // Always update the ref with the latest redraw function

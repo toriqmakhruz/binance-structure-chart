@@ -24,7 +24,8 @@ import {
   VolumeProfileSettings,
   OrderflowSettings,
   MarketSessionSettings,
-  TrendStrengthMetrics
+  TrendStrengthMetrics,
+  TradePositionItem
 } from '../../types/analysis'
 
 interface SubChartProps {
@@ -55,6 +56,7 @@ interface SubChartProps {
   fundingRate?: FundingRateData | null
   onToggleLayer?: (key: keyof LayerVisibility) => void
   onOpenLiquidityMatrix?: () => void
+  activePosition?: (TradePositionItem & { accountMode?: 'demo' | 'live' }) | null
 }
 
 const BarCountdownBadge: React.FC<{ timeframe: string; lastCandleTime?: number }> = ({
@@ -115,7 +117,8 @@ const SubTimeframeChart: React.FC<SubChartProps> = ({
   onRemoveDrawing,
   openInterest,
   fundingRate,
-  onToggleLayer
+  onToggleLayer,
+  activePosition
 }) => {
   const [data, setData] = useState<FullAnalysisResponse | null>(null)
   const [subCandles, setSubCandles] = useState<Candle[]>([])
@@ -272,6 +275,7 @@ const SubTimeframeChart: React.FC<SubChartProps> = ({
       market={market}
       onToggleLayer={onToggleLayer}
       onOpenLiquidityMatrix={onOpenLiquidityMatrix}
+      activePosition={activePosition}
     />
   )
 }
@@ -319,6 +323,7 @@ interface ChartContainerProps {
   onTimeframeChange?: (tf: string) => void
   onSymbolClick?: () => void
   onOpenLiquidityMatrix?: () => void
+  activePosition?: (TradePositionItem & { accountMode?: 'demo' | 'live' }) | null
 }
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d']
@@ -372,7 +377,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   onToggleLayer,
   onTimeframeChange,
   onSymbolClick,
-  onOpenLiquidityMatrix
+  onOpenLiquidityMatrix,
+  activePosition
 }) => {
   const [paneTfs, setPaneTfs] = useState<Record<string, string>>(() => {
     try {
@@ -600,6 +606,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
               fundingRate={fundingRate}
               market={market}
               onOpenLiquidityMatrix={onOpenLiquidityMatrix}
+              activePosition={activePosition}
               onToggleLayer={(key) => {
                 if (onTogglePaneLayer) {
                   onTogglePaneLayer(chartId === 'chart-main' ? 'chart-1' : chartId, key)
@@ -637,6 +644,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
               onRemoveDrawing={onRemoveDrawing}
               openInterest={openInterest}
               fundingRate={fundingRate}
+              activePosition={activePosition}
               onToggleLayer={(key) => {
                 if (onTogglePaneLayer) {
                   onTogglePaneLayer(chartId, key)

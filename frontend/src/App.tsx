@@ -40,7 +40,8 @@ import {
   ForecastScenario,
   ForecastResult,
   SetupMode,
-  ValidSetupItem
+  ValidSetupItem,
+  TradePositionItem
 } from './types/analysis'
 import { AutoFibSettings, DEFAULT_AUTO_FIB_SETTINGS } from './types/fibonacci'
 import { VolumeProfileSettings, DEFAULT_VOLUME_PROFILE_SETTINGS } from './types/volumeProfile'
@@ -223,6 +224,7 @@ export function App() {
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false)
   const [isAutoBotModalOpen, setIsAutoBotModalOpen] = useState(false)
   const [isAutoBotActive, setIsAutoBotActive] = useState(false)
+  const [chartOpenPositions, setChartOpenPositions] = useState<(TradePositionItem & { accountMode?: 'demo' | 'live' })[]>([])
 
   useEffect(() => {
     fetchAutoBotStatus()
@@ -1044,6 +1046,26 @@ export function App() {
         const activePositions = (res && res.success && Array.isArray(res.positions)) ? res.positions : []
         const openOrders = (ordRes && ordRes.success && Array.isArray(ordRes.orders)) ? ordRes.orders : []
 
+        // Also include Demo paper positions so Auto-Bot Demo positions show Entry/SL/TP lines on chart even when drawer is on LIVE
+        let combinedChartPositions: (TradePositionItem & { accountMode?: 'demo' | 'live' })[] = activePositions
+          .filter((p: any) => Number(p.positionAmt || 0) !== 0)
+          .map((p: any) => ({ ...p, accountMode: mode }))
+
+        if (mode === 'live') {
+          try {
+            const demoRes = await fetchOpenPositions(market, 'demo', '', '')
+            if (demoRes?.success && Array.isArray(demoRes.positions)) {
+              const existingSyms = new Set(combinedChartPositions.map((p) => (p.symbol || '').toUpperCase()))
+              for (const dp of demoRes.positions) {
+                if (Number(dp.positionAmt || 0) !== 0 && !existingSyms.has((dp.symbol || '').toUpperCase())) {
+                  combinedChartPositions.push({ ...dp, accountMode: 'demo' })
+                }
+              }
+            }
+          } catch {}
+        }
+        setChartOpenPositions(combinedChartPositions)
+
         const activeFilledSyms = new Set(
           activePositions
             .filter((p: any) => Number(p.positionAmt || 0) !== 0)
@@ -1418,6 +1440,9 @@ export function App() {
                 onToggleLayer={handleToggleLayer}
                 onTimeframeChange={handleTimeframeChange}
                 onOpenLiquidityMatrix={() => setIsLiquidityMatrixOpen(true)}
+                activePosition={
+                  chartOpenPositions.find((p) => (p.symbol || '').toUpperCase() === symbol.toUpperCase()) || null
+                }
               />
             </ErrorBoundary>
           </div>
@@ -1509,6 +1534,10 @@ export function App() {
         onClose={() => setIsAutoBotModalOpen(false)}
         onStatusChange={(enabled) => setIsAutoBotActive(enabled)}
         onTradeExecuted={() => setTradeRefreshSeq((prev) => prev + 1)}
+        onSelectSymbol={(sym) => {
+          handleSelectSymbol(sym)
+          setIsAutoBotModalOpen(false)
+        }}
       />
       {/* Settings Drawer */}
       <SettingsDrawer

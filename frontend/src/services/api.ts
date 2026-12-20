@@ -762,6 +762,8 @@ export interface AutoBotStatusResponse {
   pending_approvals: AutoBotPendingSignal[]
   logs: AutoBotLogItem[]
   is_worker_running: boolean
+  account_equity?: number
+  active_positions?: import('../types/analysis').TradePositionItem[]
 }
 
 export async function fetchAutoBotStatus(): Promise<AutoBotStatusResponse> {

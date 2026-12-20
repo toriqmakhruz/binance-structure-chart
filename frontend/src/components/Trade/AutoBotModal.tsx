@@ -27,7 +27,8 @@ import {
   triggerAutoBotKillSwitch,
   resetPaperTradingWallet,
   fetchAutoBotJournal,
-  clearAutoBotJournal
+  clearAutoBotJournal,
+  closeTradePosition
 } from '../../services/api'
 import { formatPrice } from '../../utils/formatters'
 
@@ -36,13 +37,15 @@ interface AutoBotModalProps {
   onClose: () => void
   onStatusChange?: (enabled: boolean) => void
   onTradeExecuted?: () => void
+  onSelectSymbol?: (symbol: string) => void
 }
 
 export const AutoBotModal: React.FC<AutoBotModalProps> = ({
   isOpen,
   onClose,
   onStatusChange,
-  onTradeExecuted
+  onTradeExecuted,
+  onSelectSymbol
 }) => {
   const [activeTab, setActiveTab] = useState<'control' | 'journal'>('control')
   const [status, setStatus] = useState<AutoBotStatusResponse | null>(null)
@@ -461,6 +464,89 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
           {notice && (
             <div className="p-2.5 rounded-lg bg-cyan-950/50 border border-cyan-700/50 text-cyan-200 text-xs font-mono">
               {notice}
+            </div>
+          )}
+
+          {/* Active Open Positions of Auto-Bot (Click to jump to chart with Entry/SL/TP lines) */}
+          {status && Array.isArray(status.active_positions) && status.active_positions.length > 0 && (
+            <div className="bg-emerald-950/20 border border-emerald-500/40 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-emerald-300">
+                <span>📌 Posisi Terbuka ({status.active_positions.length} Aktif • {form?.mode?.toUpperCase() || 'DEMO'})</span>
+                {typeof status.account_equity === 'number' && status.account_equity > 0 && (
+                  <span className="text-[10.5px] font-mono text-slate-300">
+                    Ekuitas: <b className="text-white">${status.account_equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+                  </span>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                {status.active_positions.map((pos, idx) => {
+                  const isProfit = (pos.unrealizedProfit || 0) >= 0
+                  return (
+                    <div
+                      key={pos.id || `${pos.symbol}_${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-[#0d111a] px-3 py-2 rounded-lg border border-slate-800 text-[11px] font-mono"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center space-x-2">
+                          <span className="font-bold text-white">{pos.symbol}</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9.5px] font-bold ${
+                              pos.side === 'LONG'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-rose-500/20 text-rose-300'
+                            }`}
+                          >
+                            {pos.side} {pos.leverage || 10}x
+                          </span>
+                          <span className={`font-bold ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {isProfit ? '+' : ''}${(pos.unrealizedProfit || 0).toFixed(2)} ({isProfit ? '+' : ''}
+                            {(pos.roePct || 0).toFixed(2)}%)
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400">
+                          Entry <b className="text-sky-300">${formatPrice(pos.entryPrice)}</b> • Mark{' '}
+                          <b className="text-white">${formatPrice(pos.markPrice)}</b> • SL{' '}
+                          <b className="text-rose-400">{pos.stopLoss ? `$${formatPrice(pos.stopLoss)}` : '-'}</b> • TP{' '}
+                          <b className="text-emerald-400">{pos.takeProfit ? `$${formatPrice(pos.takeProfit)}` : '-'}</b>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center space-x-1.5">
+                        {onSelectSymbol && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectSymbol(pos.symbol)}
+                            className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/50 text-sky-300 text-[10.5px] font-bold cursor-pointer"
+                            title="Buka chart koin ini & lihat garis Entry, SL, TP"
+                          >
+                            📊 Lihat di Chart
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (busy) return
+                            setBusy(true)
+                            try {
+                              const modeNow = form?.mode || 'demo'
+                              const res = await closeTradePosition(pos.symbol, form?.market || 'futures', modeNow)
+                              setNotice(res.message || `Posisi ${pos.symbol} ditutup.`)
+                              await loadStatus(false)
+                              onTradeExecuted?.()
+                            } finally {
+                              setBusy(false)
+                            }
+                          }}
+                          className="px-2 py-1 rounded bg-rose-950/60 hover:bg-rose-900/70 border border-rose-700/50 text-rose-300 text-[10.5px] font-bold cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           )}
 

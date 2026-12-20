@@ -37,7 +37,7 @@ class PaperResetRequest(BaseModel):
 
 @bot_router.get("/status")
 async def get_bot_status() -> Dict[str, Any]:
-    return auto_bot_service.get_status()
+    return await auto_bot_service.get_status_with_positions()
 
 
 @bot_router.post("/config")

@@ -164,6 +164,17 @@ class AutoBotService:
             "is_worker_running": self._is_running,
         }
 
+    async def get_status_with_positions(self) -> Dict[str, Any]:
+        base = self.get_status()
+        try:
+            equity, positions, _, _ = await self._get_account_equity_and_positions()
+            base["account_equity"] = equity
+            base["active_positions"] = positions
+        except Exception:
+            base["account_equity"] = 0.0
+            base["active_positions"] = []
+        return base
+
     def update_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         for k, v in updates.items():
             if k in DEFAULT_BOT_CONFIG:
@@ -441,15 +452,15 @@ class AutoBotService:
             self._save_state()
             self.add_log(
                 "SUCCESS",
-                f"🚀 Eksekusi {mode.upper()} {direction} {res.get('executed_qty', qty)} {sym} @ ${entry_p} | SL ${sl} | TP ${tp}",
+                f"🚀 Eksekusi {mode.upper()} {direction} {exec_qty} {sym} @ ${exec_p} | SL ${sl} | TP ${tp}",
                 sym,
             )
             if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
                 await telegram_service.send_message(
                     f"🚀 <b>AUTO-BOT EXECUTED ({mode.upper()})</b>\n\n"
                     f"💎 <b>Pair:</b> <code>{sym}</code> ({direction} {leverage}x)\n"
-                    f"📦 <b>Qty:</b> <code>{qty}</code>\n"
-                    f"💵 <b>Entry:</b> <code>${entry_p}</code>\n"
+                    f"📦 <b>Qty:</b> <code>{exec_qty}</code>\n"
+                    f"💵 <b>Entry:</b> <code>${exec_p}</code>\n"
                     f"🛡️ <b>SL:</b> <code>${sl}</code> | 🏁 <b>TP:</b> <code>${tp}</code>"
                 )
         else:
