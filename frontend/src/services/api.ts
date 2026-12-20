@@ -809,6 +809,57 @@ export async function resetPaperTradingWallet(balanceUsdt: number): Promise<{ su
   return resp.json()
 }
 
+export interface AutoBotJournalRecord {
+  id: string
+  symbol: string
+  direction: 'LONG' | 'SHORT'
+  mode: 'demo' | 'live'
+  execution_style: string
+  timeframe: string
+  entry_price: number
+  stop_loss: number | null
+  take_profit: number | null
+  qty: number
+  leverage: number
+  confluence_score: number
+  risk_reward_ratio: number
+  opened_at: number
+  opened_at_str: string
+  status: 'OPEN' | 'CLOSED'
+  be_moved: boolean
+  close_price: number | null
+  closed_at: number | null
+  realized_pnl: number
+  roe_pct: number
+  outcome: 'RUNNING' | 'WIN' | 'LOSS' | 'BE'
+  close_reason: string
+}
+
+export interface AutoBotJournalResponse {
+  records: AutoBotJournalRecord[]
+  kpi: {
+    total_trades: number
+    open_trades: number
+    closed_trades: number
+    wins: number
+    losses: number
+    win_rate_pct: number
+    net_pnl: number
+    profit_factor: number
+  }
+}
+
+export async function fetchAutoBotJournal(): Promise<AutoBotJournalResponse> {
+  const resp = await fetch(`${API_BASE}/bot/journal`)
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function clearAutoBotJournal(): Promise<{ success: boolean; message: string }> {
+  const resp = await fetch(`${API_BASE}/bot/journal`, { method: 'DELETE' })
+  return resp.json()
+}
+
 
 
 

@@ -165,6 +165,7 @@ class TradeService:
             "roePct": roe,
             "time": ts,
             "reason": reason,
+            "source": p.get("source", "manual"),
             "is_simulated": True
         }
         self._paper_history.insert(0, history_item)
@@ -940,7 +941,8 @@ class TradeService:
         leverage: int = 10,
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
-        reduce_only: bool = False
+        reduce_only: bool = False,
+        source: str = "manual"
     ) -> Dict[str, Any]:
         """
         Execute an order on Binance (Demo Testnet or Live Production),
@@ -1016,7 +1018,8 @@ class TradeService:
                 "stop_loss": stop_loss,
                 "take_profit": take_profit,
                 "time": int(time.time()),
-                "status": paper_status
+                "status": paper_status,
+                "source": source
             }
             self._paper_positions.append(paper_pos)
             self._save_paper_data()
@@ -2243,7 +2246,8 @@ class TradeService:
         api_key: str = "",
         api_secret: str = "",
         symbol: Optional[str] = None,
-        limit: int = 50
+        limit: int = 50,
+        include_bot: bool = False
     ) -> Dict[str, Any]:
         """
         Fetch trade history and realized PnL.
@@ -2260,6 +2264,8 @@ class TradeService:
         # Paper Trading History
         if self._is_simulated_demo(mode_clean, api_key, api_secret):
             trades = list(self._paper_history)
+            if not include_bot:
+                trades = [t for t in trades if t.get("source") != "auto_bot"]
             if sym_clean:
                 trades = [t for t in trades if t.get("symbol") == sym_clean]
             

@@ -11,18 +11,23 @@ import {
   AlertTriangle,
   Sliders,
   Activity,
-  RotateCcw
+  RotateCcw,
+  BookOpen,
+  Trash2
 } from 'lucide-react'
 import {
   AutoBotConfig,
   AutoBotStatusResponse,
+  AutoBotJournalResponse,
   fetchAutoBotStatus,
   updateAutoBotConfig,
   scanAutoBotNow,
   approveAutoBotSignal,
   skipAutoBotSignal,
   triggerAutoBotKillSwitch,
-  resetPaperTradingWallet
+  resetPaperTradingWallet,
+  fetchAutoBotJournal,
+  clearAutoBotJournal
 } from '../../services/api'
 import { formatPrice } from '../../utils/formatters'
 
@@ -39,7 +44,9 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
   onStatusChange,
   onTradeExecuted
 }) => {
+  const [activeTab, setActiveTab] = useState<'control' | 'journal'>('control')
   const [status, setStatus] = useState<AutoBotStatusResponse | null>(null)
+  const [journal, setJournal] = useState<AutoBotJournalResponse | null>(null)
   const [form, setForm] = useState<AutoBotConfig | null>(null)
   const [watchlistText, setWatchlistText] = useState<string>('')
   const [paperResetAmt, setPaperResetAmt] = useState<string>('1000')
@@ -48,8 +55,12 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
 
   const loadStatus = useCallback(async (syncForm = false) => {
     try {
-      const res = await fetchAutoBotStatus()
+      const [res, jRes] = await Promise.all([
+        fetchAutoBotStatus(),
+        fetchAutoBotJournal()
+      ])
       setStatus(res)
+      setJournal(jRes)
       onStatusChange?.(Boolean(res.config?.enabled))
       if (syncForm || !form) {
         setForm(res.config)
@@ -243,8 +254,200 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
           </div>
         </div>
 
+        {/* Tab Switcher: Kontrol Bot vs Jurnal Khusus Bot */}
+        <div className="px-5 pt-2 bg-[#141923] border-b border-[#212838] flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('control')}
+            className={`pb-2.5 px-2 text-xs font-bold border-b-2 flex items-center space-x-1.5 cursor-pointer transition-colors ${
+              activeTab === 'control'
+                ? 'border-amber-400 text-amber-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Kontrol & Filter Bot</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('journal')
+              loadStatus(false)
+            }}
+            className={`pb-2.5 px-2 text-xs font-bold border-b-2 flex items-center space-x-1.5 cursor-pointer transition-colors ${
+              activeTab === 'journal'
+                ? 'border-cyan-400 text-cyan-400'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Jurnal Khusus Auto-Bot</span>
+            {journal && journal.kpi.total_trades > 0 && (
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                {journal.kpi.total_trades}
+              </span>
+            )}
+          </button>
+        </div>
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 custom-scrollbar">
+          {activeTab === 'journal' ? (
+            <div className="space-y-4">
+              {/* Bot-Only KPI Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-[#151b26] p-3 rounded-xl border border-[#222b3b]">
+                  <div className="text-[10px] text-slate-400">Total Trade Bot</div>
+                  <div className="text-base font-mono font-bold text-white">
+                    {journal?.kpi.total_trades || 0}{' '}
+                    <span className="text-[10px] text-cyan-400 font-normal">
+                      ({journal?.kpi.open_trades || 0} Aktif)
+                    </span>
+                  </div>
+                </div>
+                <div className="bg-[#151b26] p-3 rounded-xl border border-[#222b3b]">
+                  <div className="text-[10px] text-slate-400">Win Rate Bot</div>
+                  <div className="text-base font-mono font-bold text-emerald-400">
+                    {journal?.kpi.win_rate_pct ?? 0}%{' '}
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      ({journal?.kpi.wins || 0}W / {journal?.kpi.losses || 0}L)
+                    </span>
+                  </div>
+                </div>
+                <div className="bg-[#151b26] p-3 rounded-xl border border-[#222b3b]">
+                  <div className="text-[10px] text-slate-400">Net PnL Bot</div>
+                  <div
+                    className={`text-base font-mono font-bold ${
+                      (journal?.kpi.net_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {(journal?.kpi.net_pnl || 0) >= 0 ? '+' : ''}${(journal?.kpi.net_pnl || 0).toFixed(2)}
+                  </div>
+                </div>
+                <div className="bg-[#151b26] p-3 rounded-xl border border-[#222b3b]">
+                  <div className="text-[10px] text-slate-400">Profit Factor</div>
+                  <div className="text-base font-mono font-bold text-amber-300">
+                    {journal?.kpi.profit_factor ?? 0}
+                  </div>
+                </div>
+              </div>
+
+              {/* Header + Reset */}
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">
+                  Terpisah 100% dari Jurnal Trading Manual Anda.
+                </span>
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => loadStatus(false)}
+                    className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[11px] flex items-center space-x-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearAutoBotJournal()
+                      await loadStatus(false)
+                    }}
+                    className="px-2.5 py-1 rounded bg-rose-950/60 hover:bg-rose-900/60 border border-rose-700/50 text-rose-300 font-mono text-[11px] flex items-center space-x-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Reset Jurnal Bot</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Bot Journal Table */}
+              <div className="bg-[#0d111a] border border-[#202838] rounded-xl overflow-hidden">
+                <div className="overflow-x-auto max-h-[360px] custom-scrollbar">
+                  <table className="w-full text-left text-[11px] font-mono">
+                    <thead className="bg-[#151b26] text-slate-400 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2">Waktu</th>
+                        <th className="px-3 py-2">Pair / Arah</th>
+                        <th className="px-3 py-2">Mode</th>
+                        <th className="px-3 py-2">Entry → Close</th>
+                        <th className="px-3 py-2">SL / TP</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2 text-right">PnL ($)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {journal && journal.records.length > 0 ? (
+                        journal.records.map((r) => (
+                          <tr key={r.id} className="hover:bg-slate-800/30">
+                            <td className="px-3 py-2 text-slate-400 whitespace-nowrap">{r.opened_at_str}</td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span className="font-bold text-white">{r.symbol}</span>{' '}
+                              <span className={r.direction === 'LONG' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                                {r.direction} {r.leverage}x
+                              </span>
+                            </td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                                  r.mode === 'live'
+                                    ? 'bg-rose-500/20 text-rose-300'
+                                    : 'bg-amber-500/20 text-amber-300'
+                                }`}
+                              >
+                                {r.mode.toUpperCase()}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-slate-300 whitespace-nowrap">
+                              ${formatPrice(r.entry_price)}
+                              {r.close_price ? ` → $${formatPrice(r.close_price)}` : ''}
+                            </td>
+                            <td className="px-3 py-2 text-slate-400 whitespace-nowrap">
+                              {r.stop_loss ? `$${formatPrice(r.stop_loss)}` : '-'} /{' '}
+                              {r.take_profit ? `$${formatPrice(r.take_profit)}` : '-'}
+                              {r.be_moved && <span className="ml-1 text-emerald-400 font-bold">[BE+]</span>}
+                            </td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                                  r.outcome === 'WIN'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : r.outcome === 'LOSS'
+                                      ? 'bg-rose-500/20 text-rose-300'
+                                      : 'bg-cyan-500/20 text-cyan-300'
+                                }`}
+                              >
+                                {r.status === 'OPEN' ? 'RUNNING' : r.outcome}
+                              </span>
+                            </td>
+                            <td
+                              className={`px-3 py-2 text-right font-bold whitespace-nowrap ${
+                                r.realized_pnl > 0
+                                  ? 'text-emerald-400'
+                                  : r.realized_pnl < 0
+                                    ? 'text-rose-400'
+                                    : 'text-slate-400'
+                              }`}
+                            >
+                              {r.status === 'OPEN'
+                                ? '-'
+                                : `${r.realized_pnl >= 0 ? '+' : ''}$${r.realized_pnl.toFixed(2)}`}
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={7} className="px-3 py-8 text-center text-slate-500 italic">
+                            Belum ada riwayat trade dari Auto-Bot.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {breakerTripped && (
             <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/60 text-rose-200 text-xs flex items-start space-x-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -635,6 +838,8 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
               )}
             </div>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

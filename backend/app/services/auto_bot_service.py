@@ -54,6 +54,7 @@ class AutoBotService:
         self._state_path = self._storage_dir / "auto_bot_state.json"
         self.config: Dict[str, Any] = dict(DEFAULT_BOT_CONFIG)
         self.logs: List[Dict[str, Any]] = []
+        self.bot_journal: List[Dict[str, Any]] = []
         self.daily_stats: Dict[str, Any] = {
             "date": time.strftime("%Y-%m-%d"),
             "start_equity": 0.0,
@@ -83,6 +84,8 @@ class AutoBotService:
                     self.config.update(data["config"])
                 if isinstance(data.get("logs"), list):
                     self.logs = data["logs"][:80]
+                if isinstance(data.get("bot_journal"), list):
+                    self.bot_journal = data["bot_journal"][:200]
                 if isinstance(data.get("daily_stats"), dict):
                     self.daily_stats.update(data["daily_stats"])
                 self._reset_daily_if_needed()
@@ -97,6 +100,7 @@ class AutoBotService:
                     {
                         "config": self.config,
                         "logs": self.logs[:80],
+                        "bot_journal": self.bot_journal[:200],
                         "daily_stats": self.daily_stats,
                     },
                     f,
@@ -313,6 +317,11 @@ class AutoBotService:
                 )
                 if res.get("success"):
                     self._be_moved_keys.add(be_key)
+                    for j in self.bot_journal:
+                        if j.get("symbol") == sym and j.get("status") == "OPEN" and j.get("mode") == mode:
+                            j["be_moved"] = True
+                            j["stop_loss"] = clean_be
+                    self._save_state()
                     self.add_log("SUCCESS", f"🛡️ Auto-Breakeven SL+ dipasang di ${clean_be} (ROE +{roe:.1f}%).", sym)
                     if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
                         await telegram_service.send_message(
@@ -351,12 +360,45 @@ class AutoBotService:
             leverage=leverage,
             stop_loss=sl,
             take_profit=tp,
+            source="auto_bot",
         )
 
         if res.get("success"):
             cooldown_sec = int(self.config.get("cooldown_minutes", 45)) * 60
             self._cooldowns[sym] = time.time() + cooldown_sec
             self.daily_stats["trades_executed"] = int(self.daily_stats.get("trades_executed", 0)) + 1
+
+            exec_p = float(res.get("avg_price", entry_p) or entry_p)
+            exec_qty = float(res.get("executed_qty", qty) or qty)
+            self.bot_journal.insert(
+                0,
+                {
+                    "id": str(res.get("order_id") or uuid.uuid4().hex[:10]),
+                    "symbol": sym,
+                    "direction": direction,
+                    "mode": mode,
+                    "execution_style": self.config.get("execution_style", "semi_auto"),
+                    "timeframe": self.config.get("timeframe", "15m"),
+                    "entry_price": exec_p,
+                    "stop_loss": sl,
+                    "take_profit": tp,
+                    "qty": exec_qty,
+                    "leverage": leverage,
+                    "confluence_score": float(setup.get("confluence_score", 0.0) or 0.0),
+                    "risk_reward_ratio": float(setup.get("risk_reward_ratio", 0.0) or 0.0),
+                    "opened_at": int(time.time()),
+                    "opened_at_str": time.strftime("%Y-%m-%d %H:%M"),
+                    "status": "OPEN",
+                    "be_moved": False,
+                    "close_price": None,
+                    "closed_at": None,
+                    "realized_pnl": 0.0,
+                    "roe_pct": 0.0,
+                    "outcome": "RUNNING",
+                    "close_reason": "",
+                },
+            )
+            self.bot_journal = self.bot_journal[:200]
             self._save_state()
             self.add_log(
                 "SUCCESS",
@@ -606,6 +648,89 @@ class AutoBotService:
         self._pending_approvals = {k: v for k, v in self._pending_approvals.items() if now - v["created_at"] < 900}
         return acted
 
+    async def sync_bot_journal_outcomes(self) -> None:
+        """Sync open bot_journal records with closed trade history (paper or live)."""
+        open_entries = [j for j in self.bot_journal if j.get("status") == "OPEN"]
+        if not open_entries:
+            return
+        try:
+            _, positions, api_key, api_secret = await self._get_account_equity_and_positions()
+            active_syms = {p.get("symbol", "").upper() for p in positions}
+            mode = self.config.get("mode", "demo")
+            market = self.config.get("market", "futures")
+
+            hist_res = await trade_service.get_trade_history(
+                market=market,
+                mode=mode,
+                api_key=api_key,
+                api_secret=api_secret,
+                limit=50,
+                include_bot=True,
+            )
+            hist_trades = hist_res.get("trades", []) if isinstance(hist_res, dict) else []
+
+            changed = False
+            for j in open_entries:
+                sym = str(j.get("symbol", "")).upper()
+                if sym in active_syms:
+                    continue
+                opened_ms = int(j.get("opened_at", 0)) * 1000
+                # Find matching closed trade after open time
+                matched = next(
+                    (
+                        t
+                        for t in hist_trades
+                        if str(t.get("symbol", "")).upper() == sym
+                        and int(t.get("time", 0) or 0) >= opened_ms - 60000
+                    ),
+                    None,
+                )
+                if matched:
+                    pnl = float(matched.get("realizedPnl", matched.get("netPnl", 0.0)) or 0.0)
+                    j["status"] = "CLOSED"
+                    j["close_price"] = matched.get("closePrice")
+                    j["closed_at"] = int((matched.get("time") or time.time() * 1000) / 1000)
+                    j["realized_pnl"] = round(pnl, 2)
+                    j["roe_pct"] = round(float(matched.get("roePct", 0.0) or 0.0), 2)
+                    j["outcome"] = "WIN" if pnl > 0 else ("LOSS" if pnl < 0 else "BE")
+                    j["close_reason"] = str(matched.get("reason", "Closed"))
+                    changed = True
+
+            if changed:
+                self._save_state()
+        except Exception as e:
+            logger.debug(f"Bot journal sync error: {e}")
+
+    async def get_bot_journal(self) -> Dict[str, Any]:
+        await self.sync_bot_journal_outcomes()
+        closed = [j for j in self.bot_journal if j.get("status") == "CLOSED"]
+        wins = [j for j in closed if float(j.get("realized_pnl", 0)) > 0]
+        losses = [j for j in closed if float(j.get("realized_pnl", 0)) < 0]
+        gross_win = sum(float(j.get("realized_pnl", 0)) for j in wins)
+        gross_loss = abs(sum(float(j.get("realized_pnl", 0)) for j in losses))
+        net_pnl = round(sum(float(j.get("realized_pnl", 0)) for j in closed), 2)
+        win_rate = round((len(wins) / len(closed)) * 100.0, 1) if closed else 0.0
+        profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0)
+
+        return {
+            "records": self.bot_journal,
+            "kpi": {
+                "total_trades": len(self.bot_journal),
+                "open_trades": len([j for j in self.bot_journal if j.get("status") == "OPEN"]),
+                "closed_trades": len(closed),
+                "wins": len(wins),
+                "losses": len(losses),
+                "win_rate_pct": win_rate,
+                "net_pnl": net_pnl,
+                "profit_factor": profit_factor,
+            },
+        }
+
+    def clear_bot_journal(self) -> Dict[str, Any]:
+        self.bot_journal = []
+        self._save_state()
+        return {"success": True, "message": "Jurnal Auto-Bot berhasil dibersihkan."}
+
     async def start_background_bot(self) -> None:
         self._is_running = True
         logger.info("Auto-Bot background service started.")
@@ -622,6 +747,7 @@ class AutoBotService:
                     if now - self._last_be_check_ts >= 15.0:
                         self._last_be_check_ts = now
                         await self._run_auto_breakeven_guardian()
+                        await self.sync_bot_journal_outcomes()
 
                     if now - self._last_scan_ts >= 60.0:
                         self._last_scan_ts = now
