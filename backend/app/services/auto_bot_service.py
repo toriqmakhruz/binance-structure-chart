@@ -22,6 +22,7 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
     "enabled": False,
     "mode": "demo",  # "demo" | "live"
     "execution_style": "semi_auto",  # "semi_auto" | "full_auto"
+    "setup_mode": "pro_shield",  # "pro_shield" | "smart_risk" | "apex_quant" | "craig_10x" | "standard"
     "market": "futures",
     "timeframe": "15m",
     "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
@@ -32,6 +33,7 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
     "min_confluence_score": 70.0,
     "min_rr": 1.8,
     "btc_anchor_guard": True,
+    "orderflow_guard": True,
     "news_blackout_guard": True,
     "auto_breakeven_enabled": True,
     "auto_breakeven_roe_pct": 15.0,
@@ -144,8 +146,8 @@ class AutoBotService:
                 "symbol": v["setup"].get("symbol"),
                 "direction": v["setup"].get("direction"),
                 "entry_price": v["setup"].get("entry_price"),
-                "stop_loss": v["setup"].get("stop_loss"),
-                "take_profit": v["setup"].get("take_profit"),
+                "stop_loss": v["setup"].get("stop_loss") or v["setup"].get("invalidation_price"),
+                "take_profit": v["setup"].get("take_profit") or v["setup"].get("target_price"),
                 "risk_reward_ratio": v["setup"].get("risk_reward_ratio"),
                 "confluence_score": v["setup"].get("confluence_score"),
                 "qty": v["qty"],
@@ -215,6 +217,35 @@ class AutoBotService:
         except Exception:
             return True, "OK"
 
+    async def _check_coin_orderflow_allows(self, symbol: str, direction: str, entry_p: float, market: str) -> tuple[bool, str]:
+        if not self.config.get("orderflow_guard", True):
+            return True, "OK"
+        try:
+            xray = await market_xray_service.get_market_xray(symbol, market)
+            oi_reg = (xray.get("oi_regime") or {}).get("regime", "NEUTRAL")
+            cvd_reg = (xray.get("spot_vs_futures") or {}).get("regime", "NEUTRAL")
+            fortress = xray.get("whale_fortress") or {}
+
+            if direction == "LONG":
+                if cvd_reg == "SPOT_DISTRIBUTION_BEARISH" or oi_reg == "LONG_LIQUIDATION_FLUSH":
+                    return False, f"Orderflow {symbol} melawan LONG ({cvd_reg} / {oi_reg})"
+                for w in fortress.get("ask_walls") or []:
+                    if w.get("wall_status") == "PERSISTENT" and w.get("price", 0) > entry_p:
+                        dist_pct = ((w["price"] - entry_p) / max(1e-9, entry_p)) * 100.0
+                        if dist_pct <= 0.45:
+                            return False, f"Tembok Ask ASLI tepat di atas entry (${w['price']})"
+            else:
+                if cvd_reg == "SPOT_ABSORPTION_BULLISH" or oi_reg == "SHORT_COVERING_SQUEEZE":
+                    return False, f"Orderflow {symbol} melawan SHORT ({cvd_reg} / {oi_reg})"
+                for w in fortress.get("bid_walls") or []:
+                    if w.get("wall_status") == "PERSISTENT" and 0 < w.get("price", 0) < entry_p:
+                        dist_pct = ((entry_p - w["price"]) / max(1e-9, entry_p)) * 100.0
+                        if dist_pct <= 0.45:
+                            return False, f"Tembok Bid ASLI tepat di bawah entry (${w['price']})"
+            return True, "OK"
+        except Exception:
+            return True, "OK"
+
     async def _check_news_blackout(self) -> tuple[bool, str]:
         if not self.config.get("news_blackout_guard", True):
             return False, ""
@@ -223,14 +254,15 @@ class AutoBotService:
             events = hub.get("macro_calendar") or []
             now = time.time()
             for ev in events:
+                country = str(ev.get("country", "")).upper()
                 impact = str(ev.get("impact", "")).upper()
-                if impact not in ("HIGH", "RED"):
+                if country != "USD" or impact not in ("HIGH", "RED"):
                     continue
                 ev_ts = float(ev.get("timestamp", 0) or 0)
                 if ev_ts > 1e12:
                     ev_ts /= 1000.0
                 if ev_ts > 0 and abs(ev_ts - now) <= 1800:  # 30 min window
-                    return True, f"Blackout Berita Makro: {ev.get('title', 'High Impact USD')}"
+                    return True, f"Blackout Berita Makro USD: {ev.get('title', 'High Impact USD')}"
         except Exception:
             pass
         return False, ""
@@ -243,13 +275,20 @@ class AutoBotService:
         api_secret = creds.get("liveApiSecret" if mode == "live" else "demoApiSecret", "")
 
         bal_res = await trade_service.get_balance(market=market, mode=mode, api_key=api_key, api_secret=api_secret)
-        equity = float(bal_res.get("total_equity", bal_res.get("available_balance", 0.0)) or 0.0)
-        if equity <= 0:
-            equity = float(bal_res.get("available_balance", 0.0) or 0.0)
-
         pos_res = await trade_service.get_positions(market=market, mode=mode, api_key=api_key, api_secret=api_secret)
         positions = pos_res.get("positions", []) if pos_res.get("success") else []
-        return equity, positions, api_key, api_secret
+        total_unpnl = float(pos_res.get("total_unrealized_pnl", 0.0) or 0.0)
+
+        # Read exact camelCase keys from trade_service.get_balance() + include unrealized PnL
+        wallet_bal = float(
+            bal_res.get("walletBalance")
+            or bal_res.get("availableBalance")
+            or bal_res.get("total_equity")
+            or 0.0
+        )
+        unpnl_bal = float(bal_res.get("unrealizedPnl", 0.0) or 0.0)
+        equity = wallet_bal + (total_unpnl if unpnl_bal == 0 else unpnl_bal)
+        return max(0.0, round(equity, 2)), positions, api_key, api_secret
 
     async def _check_circuit_breaker(self, equity: float) -> bool:
         self._reset_daily_if_needed()
@@ -344,8 +383,8 @@ class AutoBotService:
         direction = str(setup.get("direction", "LONG")).upper()
         side = "BUY" if direction == "LONG" else "SELL"
         entry_p = float(setup.get("entry_price", 0.0) or 0.0)
-        sl = float(setup.get("stop_loss", 0.0) or 0.0) or None
-        tp = float(setup.get("take_profit", 0.0) or 0.0) or None
+        sl = float(setup.get("stop_loss") or setup.get("invalidation_price") or 0.0) or None
+        tp = float(setup.get("take_profit") or setup.get("target_price") or 0.0) or None
 
         res = await trade_service.execute_order(
             symbol=sym,
@@ -422,7 +461,29 @@ class AutoBotService:
         item = self._pending_approvals.pop(pending_id, None)
         if not item:
             return {"success": False, "message": "Sinyal sudah kadaluarsa atau dibatalkan."}
-        return await self.execute_setup_order(item["setup"], item["qty"])
+
+        # Validate live price hasn't already breached SL or hit TP while waiting for approval
+        setup = item["setup"]
+        sym = str(setup.get("symbol", "")).upper()
+        direction = str(setup.get("direction", "LONG")).upper()
+        sl = float(setup.get("stop_loss") or setup.get("invalidation_price") or 0.0)
+        tp = float(setup.get("take_profit") or setup.get("target_price") or 0.0)
+        try:
+            tickers = await binance_service.get_live_ticker_batch(market=self.config.get("market", "futures"))
+            live_p = next((float(t["c"]) for t in tickers if t.get("s") == sym), None)
+            if live_p and live_p > 0 and sl > 0 and tp > 0:
+                if direction == "LONG" and (live_p <= sl or live_p >= tp):
+                    msg = f"Sinyal {sym} LONG dibatalkan: harga live (${live_p}) sudah melewati SL/TP."
+                    self.add_log("WARN", f"⛔ {msg}", sym)
+                    return {"success": False, "message": msg}
+                if direction == "SHORT" and (live_p >= sl or live_p <= tp):
+                    msg = f"Sinyal {sym} SHORT dibatalkan: harga live (${live_p}) sudah melewati SL/TP."
+                    self.add_log("WARN", f"⛔ {msg}", sym)
+                    return {"success": False, "message": msg}
+        except Exception:
+            pass
+
+        return await self.execute_setup_order(setup, item["qty"])
 
     def skip_pending(self, pending_id: str) -> Dict[str, Any]:
         item = self._pending_approvals.pop(pending_id, None)
@@ -441,8 +502,8 @@ class AutoBotService:
         sym = setup.get("symbol")
         direction = setup.get("direction")
         entry_p = setup.get("entry_price")
-        sl = setup.get("stop_loss")
-        tp = setup.get("take_profit")
+        sl = setup.get("stop_loss") or setup.get("invalidation_price")
+        tp = setup.get("take_profit") or setup.get("target_price")
         rr = float(setup.get("risk_reward_ratio", 0.0))
         score = float(setup.get("confluence_score", 0.0))
         mode = self.config.get("mode", "demo").upper()
@@ -549,6 +610,7 @@ class AutoBotService:
 
         market = self.config.get("market", "futures")
         tf = self.config.get("timeframe", "15m")
+        setup_mode = self.config.get("setup_mode", "pro_shield")
         min_score = float(self.config.get("min_confluence_score", 70.0))
         min_rr = float(self.config.get("min_rr", 1.8))
         risk_pct = float(self.config.get("risk_per_trade_pct", 1.0))
@@ -571,6 +633,7 @@ class AutoBotService:
                     swing_length=5,
                     fvg_min_pct=0.05,
                     forecast_horizon=20,
+                    setup_mode=setup_mode,
                 )
                 for s_info in candidates
             ],
@@ -590,16 +653,21 @@ class AutoBotService:
             score = float(r.get("confluence_score", 0.0) or 0.0)
             rr = float(r.get("risk_reward_ratio", 0.0) or 0.0)
             entry_p = float(r.get("entry_price", 0.0) or 0.0)
-            sl = float(r.get("stop_loss", 0.0) or 0.0)
+            sl = float(r.get("stop_loss") or r.get("invalidation_price") or 0.0)
+            tp = float(r.get("take_profit") or r.get("target_price") or 0.0)
 
-            if score < min_score or rr < min_rr or entry_p <= 0 or sl <= 0:
+            # Normalize stop_loss & take_profit keys onto setup dict
+            r["stop_loss"] = sl
+            r["take_profit"] = tp
+
+            if score < min_score or rr < min_rr or entry_p <= 0 or sl <= 0 or tp <= 0:
                 continue
             if sym in open_syms:
                 continue
             if self._cooldowns.get(sym, 0.0) > now:
                 continue
 
-            setup_key = f"{sym}_{tf}_{direction}_{entry_p}_{r.get('entry_time')}"
+            setup_key = f"{sym}_{tf}_{setup_mode}_{direction}_{entry_p}_{r.get('entry_time')}"
             if setup_key in self._seen_setup_ids:
                 continue
 
@@ -607,6 +675,12 @@ class AutoBotService:
             if not btc_ok:
                 self._seen_setup_ids[setup_key] = now
                 self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {btc_reason}", sym)
+                continue
+
+            of_ok, of_reason = await self._check_coin_orderflow_allows(sym, direction, entry_p, market)
+            if not of_ok:
+                self._seen_setup_ids[setup_key] = now
+                self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {of_reason}", sym)
                 continue
 
             # Position Sizing from Risk %
@@ -658,6 +732,15 @@ class AutoBotService:
             active_syms = {p.get("symbol", "").upper() for p in positions}
             mode = self.config.get("mode", "demo")
             market = self.config.get("market", "futures")
+
+            # Also treat symbols with resting LIMIT entry orders as still active/open
+            ord_res = await trade_service.get_open_orders(
+                market=market, mode=mode, api_key=api_key, api_secret=api_secret
+            )
+            if isinstance(ord_res, dict) and ord_res.get("success"):
+                for o in ord_res.get("orders", []):
+                    if str(o.get("type", "")).upper() == "LIMIT":
+                        active_syms.add(str(o.get("symbol", "")).upper())
 
             hist_res = await trade_service.get_trade_history(
                 market=market,

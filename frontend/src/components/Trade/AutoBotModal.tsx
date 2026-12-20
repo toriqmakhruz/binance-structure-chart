@@ -62,14 +62,14 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
       setStatus(res)
       setJournal(jRes)
       onStatusChange?.(Boolean(res.config?.enabled))
-      if (syncForm || !form) {
+      if (syncForm) {
         setForm(res.config)
         setWatchlistText((res.config.watchlist || []).join(', '))
       }
     } catch {
       // ignore transient error
     }
-  }, [form, onStatusChange])
+  }, [onStatusChange])
 
   useEffect(() => {
     if (!isOpen) return
@@ -624,6 +624,21 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
                 </div>
 
                 <div>
+                  <label className="text-[10px] text-slate-400 block mb-1">Engine Strategi Setup</label>
+                  <select
+                    value={form.setup_mode || 'pro_shield'}
+                    onChange={(e) => setForm({ ...form, setup_mode: e.target.value as any })}
+                    className="w-full bg-[#0e131d] border border-[#202838] rounded-lg px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold"
+                  >
+                    <option value="pro_shield">🛡️ Pro Shield (Anti-Stop Hunt — Rekomendasi)</option>
+                    <option value="smart_risk">🏛️ Smart Risk Institutional (Anti-Inducement)</option>
+                    <option value="apex_quant">💎 Apex Quant A++ (Hybrid SMC + Fib OTE)</option>
+                    <option value="craig_10x">🎯 Craig 10x Asymmetric (High R:R 3R-8R)</option>
+                    <option value="standard">⚡ Standard Momentum</option>
+                  </select>
+                </div>
+
+                <div>
                   <label className="text-[10px] text-slate-400 block mb-1">Watchlist Koin Bot (pisahkan koma)</label>
                   <input
                     type="text"
@@ -746,6 +761,15 @@ export const AutoBotModal: React.FC<AutoBotModalProps> = ({
                       className="rounded bg-[#0b0e14] border-slate-600 text-amber-500"
                     />
                     <span>₿ BTC Anchor Guard (Tolak Long altcoin saat BTC Flush)</span>
+                  </label>
+                  <label className="flex items-center space-x-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.orderflow_guard ?? true}
+                      onChange={(e) => setForm({ ...form, orderflow_guard: e.target.checked })}
+                      className="rounded bg-[#0b0e14] border-slate-600 text-cyan-500"
+                    />
+                    <span>🐋 Orderflow & Whale Wall Guard (Hindari Tembok ASLI / CVD melawan)</span>
                   </label>
                   <label className="flex items-center space-x-2 cursor-pointer">
                     <input

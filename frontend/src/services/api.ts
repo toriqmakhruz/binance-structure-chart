@@ -708,6 +708,7 @@ export interface AutoBotConfig {
   enabled: boolean
   mode: 'demo' | 'live'
   execution_style: 'semi_auto' | 'full_auto'
+  setup_mode?: 'pro_shield' | 'smart_risk' | 'apex_quant' | 'craig_10x' | 'standard'
   market: 'spot' | 'futures'
   timeframe: string
   watchlist: string[]
@@ -718,6 +719,7 @@ export interface AutoBotConfig {
   min_confluence_score: number
   min_rr: number
   btc_anchor_guard: boolean
+  orderflow_guard?: boolean
   news_blackout_guard: boolean
   auto_breakeven_enabled: boolean
   auto_breakeven_roe_pct: number

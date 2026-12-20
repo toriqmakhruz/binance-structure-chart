@@ -12,6 +12,7 @@ class BotConfigUpdateRequest(BaseModel):
     enabled: Optional[bool] = None
     mode: Optional[str] = Field(None, pattern="^(demo|live)$")
     execution_style: Optional[str] = Field(None, pattern="^(semi_auto|full_auto)$")
+    setup_mode: Optional[str] = Field(None, pattern="^(standard|pro_shield|craig_10x|apex_quant|smart_risk)$")
     market: Optional[str] = Field(None, pattern="^(spot|futures)$")
     timeframe: Optional[str] = None
     watchlist: Optional[List[str]] = None
@@ -22,6 +23,7 @@ class BotConfigUpdateRequest(BaseModel):
     min_confluence_score: Optional[float] = Field(None, ge=40.0, le=99.0)
     min_rr: Optional[float] = Field(None, ge=1.0, le=10.0)
     btc_anchor_guard: Optional[bool] = None
+    orderflow_guard: Optional[bool] = None
     news_blackout_guard: Optional[bool] = None
     auto_breakeven_enabled: Optional[bool] = None
     auto_breakeven_roe_pct: Optional[float] = Field(None, ge=5.0, le=100.0)

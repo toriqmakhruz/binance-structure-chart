@@ -475,14 +475,20 @@ class TradeService:
 
         # Simulated Paper Trading fallback for Demo
         if self._is_simulated_demo(mode, api_key, api_secret):
+            avail = round(self._paper_wallet.get("USDT", 10000.0), 2)
+            locked_margin = round(
+                sum(float(p.get("margin", 0.0)) for p in self._paper_positions if p.get("status") in ("FILLED", "NEW")),
+                2
+            )
             return {
                 "success": True,
                 "mode": "demo",
                 "market": market,
                 "is_simulated": True,
                 "asset": "USDT",
-                "availableBalance": round(self._paper_wallet.get("USDT", 10000.0), 2),
-                "walletBalance": round(self._paper_wallet.get("USDT", 10000.0), 2),
+                "availableBalance": avail,
+                "walletBalance": round(avail + locked_margin, 2),
+                "lockedMargin": locked_margin,
                 "unrealizedPnl": 0.0,
                 "message": "Saldo Paper Trading Virtual"
             }
@@ -978,7 +984,32 @@ class TradeService:
         # 2. Simulated Execution (Paper Trading fallback when demo has no keys)
         if self._is_simulated_demo(mode_clean, api_key, api_secret):
             order_id = int(time.time() * 1000)
-            exec_price = final_price if (order_type_clean == "LIMIT" and final_price) else (price or 1.0)
+
+            # Fetch live price for realistic MARKET fills (+0.015% slippage) and LIMIT fill validation
+            live_p = None
+            try:
+                from .binance_service import BinanceService
+                bs = BinanceService()
+                live_tickers = await bs.get_live_ticker_batch(market=market_clean)
+                live_p = next((float(t["c"]) for t in live_tickers if t.get("s") == sym_clean), None)
+            except Exception:
+                live_p = None
+
+            paper_status = "FILLED"
+            if order_type_clean == "LIMIT" and final_price:
+                if live_p and live_p > 0:
+                    if (side_clean == "BUY" and final_price < live_p) or (side_clean == "SELL" and final_price > live_p):
+                        paper_status = "NEW"
+                        exec_price = final_price
+                    else:
+                        exec_price = self.format_price(live_p, tick_size, price_prec)
+                else:
+                    exec_price = final_price
+            else:
+                base_p = live_p if (live_p and live_p > 0) else (price or 1.0)
+                slipped = base_p * 1.00015 if side_clean == "BUY" else base_p * 0.99985
+                exec_price = self.format_price(slipped, tick_size, price_prec)
+
             notional = final_qty * exec_price
             req_margin = notional / max(1, leverage) if market_clean == "futures" else notional
 
@@ -991,20 +1022,6 @@ class TradeService:
                 }
 
             self._paper_wallet["USDT"] = max(0.0, current_usdt - req_margin)
-
-            # Determine if LIMIT order should rest as NEW or fill immediately
-            paper_status = "FILLED"
-            if order_type_clean == "LIMIT" and final_price:
-                try:
-                    from .binance_service import BinanceService
-                    bs = BinanceService()
-                    live_tickers = await bs.get_live_ticker_batch(market=market_clean)
-                    live_p = next((float(t["c"]) for t in live_tickers if t.get("s") == sym_clean), None)
-                    if live_p and live_p > 0:
-                        if (side_clean == "BUY" and final_price < live_p) or (side_clean == "SELL" and final_price > live_p):
-                            paper_status = "NEW"
-                except Exception:
-                    pass
 
             paper_pos = {
                 "id": str(order_id),
