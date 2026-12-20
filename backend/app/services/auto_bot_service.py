@@ -1,0 +1,645 @@
+import asyncio
+import json
+import logging
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from ..config import settings
+from .binance_service import binance_service
+from .market_xray_service import market_xray_service
+from .news_service import news_service
+from .telegram_service import telegram_service
+from .trade_service import trade_service
+
+logger = logging.getLogger("auto_bot_service")
+
+
+DEFAULT_BOT_CONFIG: Dict[str, Any] = {
+    "enabled": False,
+    "mode": "demo",  # "demo" | "live"
+    "execution_style": "semi_auto",  # "semi_auto" | "full_auto"
+    "market": "futures",
+    "timeframe": "15m",
+    "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+    "risk_per_trade_pct": 1.0,
+    "leverage": 10,
+    "max_concurrent_positions": 2,
+    "daily_loss_limit_pct": 4.0,
+    "min_confluence_score": 70.0,
+    "min_rr": 1.8,
+    "btc_anchor_guard": True,
+    "news_blackout_guard": True,
+    "auto_breakeven_enabled": True,
+    "auto_breakeven_roe_pct": 15.0,
+    "cooldown_minutes": 45,
+    "order_type": "MARKET",  # "MARKET" | "LIMIT"
+}
+
+
+class AutoBotService:
+    """
+    Confluence Sniper Auto-Trading Bot Service:
+    - Reuses SMC/Pro-Shield setup scanner (_scan_symbol_valid_setup)
+    - Enforces BTC Anchor Guard, High-Impact Macro News Blackout, Cooldown, and Daily Loss Circuit Breaker
+    - Supports Semi-Auto (Telegram Inline Approval) and Full-Auto (24/7)
+    - Runs Auto-Breakeven (SL+) Guardian on open positions
+    """
+
+    def __init__(self) -> None:
+        self._storage_dir = Path("data")
+        self._state_path = self._storage_dir / "auto_bot_state.json"
+        self.config: Dict[str, Any] = dict(DEFAULT_BOT_CONFIG)
+        self.logs: List[Dict[str, Any]] = []
+        self.daily_stats: Dict[str, Any] = {
+            "date": time.strftime("%Y-%m-%d"),
+            "start_equity": 0.0,
+            "realized_pnl": 0.0,
+            "trades_executed": 0,
+            "circuit_breaker_tripped": False,
+            "circuit_breaker_reason": "",
+        }
+        self._cooldowns: Dict[str, float] = {}  # symbol -> until_ts
+        self._seen_setup_ids: Dict[str, float] = {}
+        self._pending_approvals: Dict[str, Dict[str, Any]] = {}
+        self._be_moved_keys: set[str] = set()
+        self._tg_update_offset: int = 0
+        self._last_scan_ts: float = 0.0
+        self._last_be_check_ts: float = 0.0
+        self._last_tg_poll_ts: float = 0.0
+        self._is_running: bool = False
+        self._task: Optional[asyncio.Task] = None
+        self._load_state()
+
+    def _load_state(self) -> None:
+        try:
+            if self._state_path.exists():
+                with open(self._state_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data.get("config"), dict):
+                    self.config.update(data["config"])
+                if isinstance(data.get("logs"), list):
+                    self.logs = data["logs"][:80]
+                if isinstance(data.get("daily_stats"), dict):
+                    self.daily_stats.update(data["daily_stats"])
+                self._reset_daily_if_needed()
+        except Exception as e:
+            logger.warning(f"Failed loading auto_bot_state.json: {e}")
+
+    def _save_state(self) -> None:
+        try:
+            self._storage_dir.mkdir(parents=True, exist_ok=True)
+            with open(self._state_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "config": self.config,
+                        "logs": self.logs[:80],
+                        "daily_stats": self.daily_stats,
+                    },
+                    f,
+                    indent=2,
+                )
+        except Exception as e:
+            logger.warning(f"Failed saving auto_bot_state.json: {e}")
+
+    def _reset_daily_if_needed(self) -> None:
+        today = time.strftime("%Y-%m-%d")
+        if self.daily_stats.get("date") != today:
+            self.daily_stats = {
+                "date": today,
+                "start_equity": 0.0,
+                "realized_pnl": 0.0,
+                "trades_executed": 0,
+                "circuit_breaker_tripped": False,
+                "circuit_breaker_reason": "",
+            }
+            self._save_state()
+
+    def add_log(self, level: str, message: str, symbol: Optional[str] = None) -> None:
+        entry = {
+            "id": str(uuid.uuid4())[:8],
+            "time": int(time.time()),
+            "time_str": time.strftime("%H:%M:%S"),
+            "level": level,  # "INFO" | "SUCCESS" | "WARN" | "ERROR"
+            "symbol": symbol or "",
+            "message": message,
+        }
+        self.logs.insert(0, entry)
+        self.logs = self.logs[:80]
+        self._save_state()
+
+    def get_status(self) -> Dict[str, Any]:
+        self._reset_daily_if_needed()
+        now = time.time()
+        pending_list = [
+            {
+                "id": k,
+                "symbol": v["setup"].get("symbol"),
+                "direction": v["setup"].get("direction"),
+                "entry_price": v["setup"].get("entry_price"),
+                "stop_loss": v["setup"].get("stop_loss"),
+                "take_profit": v["setup"].get("take_profit"),
+                "risk_reward_ratio": v["setup"].get("risk_reward_ratio"),
+                "confluence_score": v["setup"].get("confluence_score"),
+                "qty": v["qty"],
+                "created_at": v["created_at"],
+            }
+            for k, v in self._pending_approvals.items()
+            if now - v["created_at"] < 900
+        ]
+        return {
+            "config": self.config,
+            "daily_stats": self.daily_stats,
+            "pending_approvals": pending_list,
+            "logs": self.logs[:40],
+            "is_worker_running": self._is_running,
+        }
+
+    def update_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        for k, v in updates.items():
+            if k in DEFAULT_BOT_CONFIG:
+                if k == "watchlist" and isinstance(v, list):
+                    self.config[k] = [str(s).upper().strip() for s in v if str(s).strip()][:12]
+                else:
+                    self.config[k] = v
+
+        # Reset circuit breaker manually if user re-enables bot
+        if updates.get("enabled") is True and self.daily_stats.get("circuit_breaker_tripped"):
+            self.daily_stats["circuit_breaker_tripped"] = False
+            self.daily_stats["circuit_breaker_reason"] = ""
+
+        self._save_state()
+        status_label = "AKTIF" if self.config.get("enabled") else "NONAKTIF"
+        self.add_log(
+            "INFO",
+            f"Konfigurasi bot diperbarui ({status_label} | {self.config['mode'].upper()} | {self.config['execution_style']}).",
+        )
+        return self.get_status()
+
+    async def kill_switch(self) -> Dict[str, Any]:
+        """Emergency stop: disable bot, clear pending approvals, and log."""
+        self.config["enabled"] = False
+        self._pending_approvals.clear()
+        self._save_state()
+        self.add_log("WARN", "🚨 EMERGENCY KILL SWITCH: Bot dimatikan & semua antrean persetujuan dibersihkan.")
+        if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
+            await telegram_service.send_message(
+                "🚨 <b>KILL SWITCH AKTIF</b>\nAuto-Bot telah dimatikan seketika dan semua sinyal tertunda dibatalkan."
+            )
+        return self.get_status()
+
+    async def _check_btc_anchor_allows(self, symbol: str, direction: str, market: str) -> tuple[bool, str]:
+        if not self.config.get("btc_anchor_guard", True):
+            return True, "OK"
+        if symbol.upper() == "BTCUSDT":
+            return True, "OK"
+        try:
+            xray = await market_xray_service.get_market_xray("BTCUSDT", market)
+            oi_reg = (xray.get("oi_regime") or {}).get("regime", "NEUTRAL")
+            cvd_reg = (xray.get("spot_vs_futures") or {}).get("regime", "NEUTRAL")
+
+            if direction == "LONG":
+                if oi_reg == "LONG_LIQUIDATION_FLUSH" or cvd_reg in ("ALIGNED_BEARISH", "SPOT_DISTRIBUTION_BEARISH"):
+                    return False, f"BTC Anchor menolak LONG ({oi_reg} / {cvd_reg})"
+            else:
+                if oi_reg == "SHORT_COVERING_SQUEEZE" or cvd_reg in ("ALIGNED_BULLISH", "SPOT_ABSORPTION_BULLISH"):
+                    return False, f"BTC Anchor menolak SHORT ({oi_reg} / {cvd_reg})"
+            return True, "OK"
+        except Exception:
+            return True, "OK"
+
+    async def _check_news_blackout(self) -> tuple[bool, str]:
+        if not self.config.get("news_blackout_guard", True):
+            return False, ""
+        try:
+            hub = await news_service.get_news_hub(force_refresh=False)
+            events = hub.get("macro_calendar") or []
+            now = time.time()
+            for ev in events:
+                impact = str(ev.get("impact", "")).upper()
+                if impact not in ("HIGH", "RED"):
+                    continue
+                ev_ts = float(ev.get("timestamp", 0) or 0)
+                if ev_ts > 1e12:
+                    ev_ts /= 1000.0
+                if ev_ts > 0 and abs(ev_ts - now) <= 1800:  # 30 min window
+                    return True, f"Blackout Berita Makro: {ev.get('title', 'High Impact USD')}"
+        except Exception:
+            pass
+        return False, ""
+
+    async def _get_account_equity_and_positions(self) -> tuple[float, List[Dict[str, Any]], str, str]:
+        mode = self.config.get("mode", "demo")
+        market = self.config.get("market", "futures")
+        creds = trade_service.get_stored_credentials()
+        api_key = creds.get("liveApiKey" if mode == "live" else "demoApiKey", "")
+        api_secret = creds.get("liveApiSecret" if mode == "live" else "demoApiSecret", "")
+
+        bal_res = await trade_service.get_balance(market=market, mode=mode, api_key=api_key, api_secret=api_secret)
+        equity = float(bal_res.get("total_equity", bal_res.get("available_balance", 0.0)) or 0.0)
+        if equity <= 0:
+            equity = float(bal_res.get("available_balance", 0.0) or 0.0)
+
+        pos_res = await trade_service.get_positions(market=market, mode=mode, api_key=api_key, api_secret=api_secret)
+        positions = pos_res.get("positions", []) if pos_res.get("success") else []
+        return equity, positions, api_key, api_secret
+
+    async def _check_circuit_breaker(self, equity: float) -> bool:
+        self._reset_daily_if_needed()
+        if self.daily_stats.get("circuit_breaker_tripped"):
+            return True
+
+        if equity > 0 and self.daily_stats.get("start_equity", 0.0) <= 0:
+            self.daily_stats["start_equity"] = equity
+            self._save_state()
+
+        start_eq = float(self.daily_stats.get("start_equity", 0.0) or 0.0)
+        max_loss_pct = float(self.config.get("daily_loss_limit_pct", 4.0))
+        if start_eq > 0 and equity > 0:
+            drawdown_pct = ((start_eq - equity) / start_eq) * 100.0
+            if drawdown_pct >= max_loss_pct:
+                reason = f"Daily Loss Limit tercapai (-{drawdown_pct:.2f}% >= -{max_loss_pct}%)."
+                self.daily_stats["circuit_breaker_tripped"] = True
+                self.daily_stats["circuit_breaker_reason"] = reason
+                self.config["enabled"] = False
+                self._save_state()
+                self.add_log("ERROR", f"🛑 CIRCUIT BREAKER: {reason} Bot dihentikan otomatis.")
+                if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
+                    await telegram_service.send_message(f"🛑 <b>DAILY CIRCUIT BREAKER</b>\n{reason}\nBot otomatis dimatikan sampai besok.")
+                return True
+        return False
+
+    async def _run_auto_breakeven_guardian(self) -> None:
+        if not self.config.get("auto_breakeven_enabled", True):
+            return
+        try:
+            _, positions, api_key, api_secret = await self._get_account_equity_and_positions()
+            mode = self.config.get("mode", "demo")
+            market = self.config.get("market", "futures")
+            target_roe = float(self.config.get("auto_breakeven_roe_pct", 15.0))
+
+            for p in positions:
+                sym = p.get("symbol", "")
+                roe = float(p.get("roePct", 0.0) or 0.0)
+                entry_p = float(p.get("entryPrice", 0.0) or 0.0)
+                side = p.get("side", "LONG")
+                cur_sl = p.get("stopLoss")
+                if not sym or entry_p <= 0 or roe < target_roe:
+                    continue
+
+                is_long = side == "LONG"
+                be_price = entry_p * 1.001 if is_long else entry_p * 0.999
+                already_safe = (
+                    (is_long and cur_sl is not None and float(cur_sl) >= be_price * 0.9995)
+                    or (not is_long and cur_sl is not None and float(cur_sl) <= be_price * 1.0005)
+                )
+                be_key = f"{mode}_{sym}_{side}_{round(entry_p, 4)}"
+                if already_safe or be_key in self._be_moved_keys:
+                    continue
+
+                prec = 2 if be_price >= 100 else (3 if be_price >= 1 else 5)
+                clean_be = round(be_price, prec)
+                res = await trade_service.set_position_brackets(
+                    symbol=sym,
+                    stop_loss=clean_be,
+                    take_profit=float(p["takeProfit"]) if p.get("takeProfit") else None,
+                    market=market,
+                    mode=mode,
+                    api_key=api_key,
+                    api_secret=api_secret,
+                )
+                if res.get("success"):
+                    self._be_moved_keys.add(be_key)
+                    self.add_log("SUCCESS", f"🛡️ Auto-Breakeven SL+ dipasang di ${clean_be} (ROE +{roe:.1f}%).", sym)
+                    if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
+                        await telegram_service.send_message(
+                            f"🛡️ <b>AUTO-BREAKEVEN (SL+)</b>\nPair: <code>{sym}</code> ({side})\n"
+                            f"ROE saat ini: <b>+{roe:.1f}%</b>\nSL digeser aman ke: <code>${clean_be}</code>"
+                        )
+        except Exception as e:
+            logger.debug(f"Auto-breakeven guardian error: {e}")
+
+    async def execute_setup_order(self, setup: Dict[str, Any], qty: float) -> Dict[str, Any]:
+        mode = self.config.get("mode", "demo")
+        market = self.config.get("market", "futures")
+        leverage = int(self.config.get("leverage", 10))
+        order_type = self.config.get("order_type", "MARKET")
+        creds = trade_service.get_stored_credentials()
+        api_key = creds.get("liveApiKey" if mode == "live" else "demoApiKey", "")
+        api_secret = creds.get("liveApiSecret" if mode == "live" else "demoApiSecret", "")
+
+        sym = str(setup.get("symbol", "")).upper()
+        direction = str(setup.get("direction", "LONG")).upper()
+        side = "BUY" if direction == "LONG" else "SELL"
+        entry_p = float(setup.get("entry_price", 0.0) or 0.0)
+        sl = float(setup.get("stop_loss", 0.0) or 0.0) or None
+        tp = float(setup.get("take_profit", 0.0) or 0.0) or None
+
+        res = await trade_service.execute_order(
+            symbol=sym,
+            market=market,
+            mode=mode,
+            api_key=api_key,
+            api_secret=api_secret,
+            side=side,
+            order_type=order_type,
+            quantity=qty,
+            price=entry_p,
+            leverage=leverage,
+            stop_loss=sl,
+            take_profit=tp,
+        )
+
+        if res.get("success"):
+            cooldown_sec = int(self.config.get("cooldown_minutes", 45)) * 60
+            self._cooldowns[sym] = time.time() + cooldown_sec
+            self.daily_stats["trades_executed"] = int(self.daily_stats.get("trades_executed", 0)) + 1
+            self._save_state()
+            self.add_log(
+                "SUCCESS",
+                f"🚀 Eksekusi {mode.upper()} {direction} {res.get('executed_qty', qty)} {sym} @ ${entry_p} | SL ${sl} | TP ${tp}",
+                sym,
+            )
+            if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
+                await telegram_service.send_message(
+                    f"🚀 <b>AUTO-BOT EXECUTED ({mode.upper()})</b>\n\n"
+                    f"💎 <b>Pair:</b> <code>{sym}</code> ({direction} {leverage}x)\n"
+                    f"📦 <b>Qty:</b> <code>{qty}</code>\n"
+                    f"💵 <b>Entry:</b> <code>${entry_p}</code>\n"
+                    f"🛡️ <b>SL:</b> <code>${sl}</code> | 🏁 <b>TP:</b> <code>${tp}</code>"
+                )
+        else:
+            self.add_log("ERROR", f"Gagal eksekusi {sym}: {res.get('message', 'Unknown error')}", sym)
+
+        return res
+
+    async def approve_pending(self, pending_id: str) -> Dict[str, Any]:
+        item = self._pending_approvals.pop(pending_id, None)
+        if not item:
+            return {"success": False, "message": "Sinyal sudah kadaluarsa atau dibatalkan."}
+        return await self.execute_setup_order(item["setup"], item["qty"])
+
+    def skip_pending(self, pending_id: str) -> Dict[str, Any]:
+        item = self._pending_approvals.pop(pending_id, None)
+        if not item:
+            return {"success": False, "message": "Sinyal tidak ditemukan."}
+        sym = item["setup"].get("symbol", "")
+        self.add_log("INFO", f"⏭️ Sinyal {sym} dilewati (Skip manual).", sym)
+        return {"success": True, "message": f"Sinyal {sym} dilewati."}
+
+    async def _send_telegram_approval_prompt(self, pending_id: str, setup: Dict[str, Any], qty: float) -> None:
+        token = telegram_service.settings.get("bot_token", "").strip()
+        chat_id = telegram_service.settings.get("chat_id", "").strip()
+        if not token or not chat_id:
+            return
+
+        sym = setup.get("symbol")
+        direction = setup.get("direction")
+        entry_p = setup.get("entry_price")
+        sl = setup.get("stop_loss")
+        tp = setup.get("take_profit")
+        rr = float(setup.get("risk_reward_ratio", 0.0))
+        score = float(setup.get("confluence_score", 0.0))
+        mode = self.config.get("mode", "demo").upper()
+
+        text = (
+            f"🤖 <b>SEMI-AUTO BOT SIGNAL ({mode})</b>\n\n"
+            f"💎 <b>Pair:</b> <code>{sym}</code> | <b>{direction}</b>\n"
+            f"📦 <b>Qty Otomatis:</b> <code>{qty}</code> (Risk {self.config.get('risk_per_trade_pct')}%)\n"
+            f"💵 <b>Entry:</b> <code>${entry_p}</code>\n"
+            f"🛡️ <b>SL:</b> <code>${sl}</code> | 🏁 <b>TP:</b> <code>${tp}</code>\n"
+            f"⚖️ <b>R:R:</b> <code>1:{rr:.2f}</code> | ⚡ <b>Score:</b> <code>{score:.0f}%</code>\n\n"
+            f"<i>Klik tombol di bawah untuk mengeksekusi atau melewati:</i>"
+        )
+        payload = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+            "reply_markup": {
+                "inline_keyboard": [
+                    [
+                        {"text": f"✅ Eksekusi ({mode})", "callback_data": f"bot_exec:{pending_id}"},
+                        {"text": "❌ Skip", "callback_data": f"bot_skip:{pending_id}"},
+                    ]
+                ]
+            },
+        }
+        try:
+            async with httpx.AsyncClient(timeout=8.0, verify=settings.TLS_VERIFY) as client:
+                await client.post(f"https://api.telegram.org/bot{token}/sendMessage", json=payload)
+        except Exception as e:
+            logger.debug(f"Failed sending Telegram approval prompt: {e}")
+
+    async def _poll_telegram_commands(self) -> None:
+        token = telegram_service.settings.get("bot_token", "").strip()
+        allowed_chat = str(telegram_service.settings.get("chat_id", "")).strip()
+        if not token or not allowed_chat:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=6.0, verify=settings.TLS_VERIFY) as client:
+                resp = await client.get(
+                    f"https://api.telegram.org/bot{token}/getUpdates",
+                    params={"offset": self._tg_update_offset, "timeout": 1, "limit": 10},
+                )
+                if resp.status_code != 200:
+                    return
+                updates = resp.json().get("result", [])
+                for upd in updates:
+                    self._tg_update_offset = max(self._tg_update_offset, int(upd["update_id"]) + 1)
+
+                    # Handle inline button callback
+                    cb = upd.get("callback_query")
+                    if cb:
+                        cb_chat = str((cb.get("message") or {}).get("chat", {}).get("id", ""))
+                        if cb_chat != allowed_chat:
+                            continue
+                        data = str(cb.get("data", ""))
+                        cb_id = cb.get("id")
+                        if data.startswith("bot_exec:"):
+                            pid = data.split(":", 1)[1]
+                            res = await self.approve_pending(pid)
+                            ans_txt = res.get("message", "Selesai")[:180]
+                            await client.post(
+                                f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": ans_txt},
+                            )
+                        elif data.startswith("bot_skip:"):
+                            pid = data.split(":", 1)[1]
+                            res = self.skip_pending(pid)
+                            await client.post(
+                                f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id, "text": res.get("message", "Skipped")},
+                            )
+                        continue
+
+                    # Handle /stopbot text command
+                    msg = upd.get("message") or {}
+                    msg_chat = str((msg.get("chat") or {}).get("id", ""))
+                    if msg_chat == allowed_chat:
+                        txt = str(msg.get("text", "")).strip().lower()
+                        if txt == "/stopbot":
+                            await self.kill_switch()
+        except Exception:
+            pass
+
+    async def scan_once(self) -> int:
+        """Scan configured watchlist once and act on qualifying setups."""
+        if not self.config.get("enabled"):
+            return 0
+
+        equity, positions, _, _ = await self._get_account_equity_and_positions()
+        if await self._check_circuit_breaker(equity):
+            return 0
+
+        max_pos = int(self.config.get("max_concurrent_positions", 2))
+        if len(positions) >= max_pos:
+            return 0
+
+        in_blackout, blackout_reason = await self._check_news_blackout()
+        if in_blackout:
+            self.add_log("WARN", f"⏸️ {blackout_reason}. Bot menunda entry baru.")
+            return 0
+
+        from ..api.routes import _scan_symbol_valid_setup
+
+        market = self.config.get("market", "futures")
+        tf = self.config.get("timeframe", "15m")
+        min_score = float(self.config.get("min_confluence_score", 70.0))
+        min_rr = float(self.config.get("min_rr", 1.8))
+        risk_pct = float(self.config.get("risk_per_trade_pct", 1.0))
+        watchlist = self.config.get("watchlist", ["BTCUSDT", "ETHUSDT", "SOLUSDT"])
+
+        all_syms = await binance_service.get_symbols(market=market, demo_mode=False)
+        sym_map = {s["symbol"].upper(): s for s in all_syms if "symbol" in s}
+        candidates = [sym_map[s] for s in watchlist if s in sym_map]
+        if not candidates:
+            return 0
+
+        sem = asyncio.Semaphore(3)
+        results = await asyncio.gather(
+            *[
+                _scan_symbol_valid_setup(
+                    sem=sem,
+                    sym_info=s_info,
+                    market=market,
+                    timeframe=tf,
+                    swing_length=5,
+                    fvg_min_pct=0.05,
+                    forecast_horizon=20,
+                )
+                for s_info in candidates
+            ],
+            return_exceptions=True,
+        )
+
+        open_syms = {p.get("symbol", "").upper() for p in positions}
+        now = time.time()
+        acted = 0
+
+        for r in results:
+            if isinstance(r, Exception) or not isinstance(r, dict):
+                continue
+
+            sym = str(r.get("symbol", "")).upper()
+            direction = str(r.get("direction", "")).upper()
+            score = float(r.get("confluence_score", 0.0) or 0.0)
+            rr = float(r.get("risk_reward_ratio", 0.0) or 0.0)
+            entry_p = float(r.get("entry_price", 0.0) or 0.0)
+            sl = float(r.get("stop_loss", 0.0) or 0.0)
+
+            if score < min_score or rr < min_rr or entry_p <= 0 or sl <= 0:
+                continue
+            if sym in open_syms:
+                continue
+            if self._cooldowns.get(sym, 0.0) > now:
+                continue
+
+            setup_key = f"{sym}_{tf}_{direction}_{entry_p}_{r.get('entry_time')}"
+            if setup_key in self._seen_setup_ids:
+                continue
+
+            btc_ok, btc_reason = await self._check_btc_anchor_allows(sym, direction, market)
+            if not btc_ok:
+                self._seen_setup_ids[setup_key] = now
+                self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {btc_reason}", sym)
+                continue
+
+            # Position Sizing from Risk %
+            sl_dist = abs(entry_p - sl)
+            if sl_dist <= 0 or equity <= 0:
+                continue
+            risk_usd = equity * (risk_pct / 100.0)
+            qty = risk_usd / sl_dist
+            # Cap notional to max leverage * 80% available equity per trade
+            leverage = int(self.config.get("leverage", 10))
+            max_notional = equity * leverage * 0.8
+            if qty * entry_p > max_notional:
+                qty = max_notional / entry_p
+
+            self._seen_setup_ids[setup_key] = now
+            acted += 1
+
+            if self.config.get("execution_style") == "full_auto":
+                await self.execute_setup_order(r, qty)
+                open_syms.add(sym)
+                if len(open_syms) >= max_pos:
+                    break
+            else:
+                pid = str(uuid.uuid4())[:8]
+                self._pending_approvals[pid] = {
+                    "setup": r,
+                    "qty": round(qty, 4),
+                    "created_at": now,
+                }
+                self.add_log(
+                    "INFO",
+                    f"📩 Sinyal {sym} {direction} (Score {score:.0f}%, R:R 1:{rr:.1f}) menunggu konfirmasi.",
+                    sym,
+                )
+                await self._send_telegram_approval_prompt(pid, r, round(qty, 4))
+
+        # Prune expired seen setup ids & pending approvals
+        self._seen_setup_ids = {k: ts for k, ts in self._seen_setup_ids.items() if now - ts < 14400}
+        self._pending_approvals = {k: v for k, v in self._pending_approvals.items() if now - v["created_at"] < 900}
+        return acted
+
+    async def start_background_bot(self) -> None:
+        self._is_running = True
+        logger.info("Auto-Bot background service started.")
+        await asyncio.sleep(12.0)
+
+        while self._is_running:
+            try:
+                now = time.time()
+                if self.config.get("enabled"):
+                    if now - self._last_tg_poll_ts >= 5.0:
+                        self._last_tg_poll_ts = now
+                        await self._poll_telegram_commands()
+
+                    if now - self._last_be_check_ts >= 15.0:
+                        self._last_be_check_ts = now
+                        await self._run_auto_breakeven_guardian()
+
+                    if now - self._last_scan_ts >= 60.0:
+                        self._last_scan_ts = now
+                        await self.scan_once()
+
+                await asyncio.sleep(4.0)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.debug(f"Auto-bot loop error: {e}")
+                await asyncio.sleep(10.0)
+
+        self._is_running = False
+
+    def stop_background_bot(self) -> None:
+        self._is_running = False
+        if self._task and not self._task.done():
+            self._task.cancel()
+
+
+auto_bot_service = AutoBotService()

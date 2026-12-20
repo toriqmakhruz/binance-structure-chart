@@ -704,6 +704,111 @@ export async function fetchNewsHub(params?: {
   return resp.json()
 }
 
+export interface AutoBotConfig {
+  enabled: boolean
+  mode: 'demo' | 'live'
+  execution_style: 'semi_auto' | 'full_auto'
+  market: 'spot' | 'futures'
+  timeframe: string
+  watchlist: string[]
+  risk_per_trade_pct: number
+  leverage: number
+  max_concurrent_positions: number
+  daily_loss_limit_pct: number
+  min_confluence_score: number
+  min_rr: number
+  btc_anchor_guard: boolean
+  news_blackout_guard: boolean
+  auto_breakeven_enabled: boolean
+  auto_breakeven_roe_pct: number
+  cooldown_minutes: number
+  order_type: 'MARKET' | 'LIMIT'
+}
+
+export interface AutoBotPendingSignal {
+  id: string
+  symbol: string
+  direction: 'LONG' | 'SHORT'
+  entry_price: number
+  stop_loss: number
+  take_profit: number
+  risk_reward_ratio: number
+  confluence_score: number
+  qty: number
+  created_at: number
+}
+
+export interface AutoBotLogItem {
+  id: string
+  time: number
+  time_str: string
+  level: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR'
+  symbol: string
+  message: string
+}
+
+export interface AutoBotStatusResponse {
+  config: AutoBotConfig
+  daily_stats: {
+    date: string
+    start_equity: number
+    realized_pnl: number
+    trades_executed: number
+    circuit_breaker_tripped: boolean
+    circuit_breaker_reason: string
+  }
+  pending_approvals: AutoBotPendingSignal[]
+  logs: AutoBotLogItem[]
+  is_worker_running: boolean
+}
+
+export async function fetchAutoBotStatus(): Promise<AutoBotStatusResponse> {
+  const resp = await fetch(`${API_BASE}/bot/status`)
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function updateAutoBotConfig(updates: Partial<AutoBotConfig>): Promise<AutoBotStatusResponse> {
+  const resp = await fetch(`${API_BASE}/bot/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates)
+  })
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function scanAutoBotNow(): Promise<AutoBotStatusResponse & { success: boolean; signals_acted: number }> {
+  const resp = await fetch(`${API_BASE}/bot/scan-now`, { method: 'POST' })
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function approveAutoBotSignal(pendingId: string): Promise<{ success: boolean; message: string; status_data?: AutoBotStatusResponse }> {
+  const resp = await fetch(`${API_BASE}/bot/approve/${pendingId}`, { method: 'POST' })
+  return resp.json()
+}
+
+export async function skipAutoBotSignal(pendingId: string): Promise<{ success: boolean; message: string; status_data?: AutoBotStatusResponse }> {
+  const resp = await fetch(`${API_BASE}/bot/skip/${pendingId}`, { method: 'POST' })
+  return resp.json()
+}
+
+export async function triggerAutoBotKillSwitch(): Promise<AutoBotStatusResponse & { success: boolean }> {
+  const resp = await fetch(`${API_BASE}/bot/kill-switch`, { method: 'POST' })
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function resetPaperTradingWallet(balanceUsdt: number): Promise<{ success: boolean; balance_usdt: number; message: string }> {
+  const resp = await fetch(`${API_BASE}/bot/paper-reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ balance_usdt: balanceUsdt })
+  })
+  return resp.json()
+}
+
 
 
 

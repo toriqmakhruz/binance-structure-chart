@@ -26,7 +26,8 @@ import {
   Star,
   BookOpen,
   Database,
-  Newspaper
+  Newspaper,
+  Bot
 } from 'lucide-react'
 import { DrawingToolType, SetupMode } from '../../types/analysis'
 import {
@@ -98,6 +99,8 @@ export interface LeftSidebarProps {
   onOpenLiquidityMatrix?: () => void
   activeWorkspace?: 'chart' | 'news'
   onToggleNewsWorkspace?: () => void
+  isAutoBotActive?: boolean
+  onOpenAutoBot?: () => void
 }
 
 interface LineToolItem {
@@ -187,7 +190,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   streamStatus = 'OFFLINE',
   onOpenLiquidityMatrix,
   activeWorkspace = 'chart',
-  onToggleNewsWorkspace
+  onToggleNewsWorkspace,
+  isAutoBotActive = false,
+  onOpenAutoBot
 }) => {
   const [activeFlyout, setActiveFlyout] = useState<ActiveFlyout>('none')
   const [selectedLineTool, setSelectedLineTool] = useState<DrawingToolType>('trendline')
@@ -977,6 +982,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <Database className="w-4 h-4 text-cyan-400" />
             <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
               Order Matrix (DOM) • Whales vs Ritel & Titik SL Riil
+            </div>
+          </button>
+        )}
+
+        {/* Auto-Trading Bot Control Center */}
+        {onOpenAutoBot && (
+          <button
+            type="button"
+            title="Auto-Trading Bot"
+            onClick={onOpenAutoBot}
+            className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
+              isAutoBotActive
+                ? 'text-emerald-400 bg-emerald-500/15 border border-emerald-500/40'
+                : 'text-slate-400 hover:text-amber-400 hover:bg-[#1a202c]'
+            }`}
+          >
+            <Bot className="w-4 h-4" />
+            {isAutoBotActive && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse ring-2 ring-[#111620]" />
+            )}
+            <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+              Auto-Trading Bot {isAutoBotActive ? '(RUNNING)' : '(Standby)'}
             </div>
           </button>
         )}

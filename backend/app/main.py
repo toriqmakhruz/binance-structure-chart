@@ -10,8 +10,10 @@ from .api.trade_routes import trade_router
 from .api.telegram_routes import telegram_router
 from .api.iti_routes import iti_router
 from .api.news_routes import news_router
+from .api.bot_routes import bot_router
 from .services.telegram_service import telegram_service
 from .services.trade_service import trade_service
+from .services.auto_bot_service import auto_bot_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,16 +29,24 @@ async def lifespan(app: FastAPI):
     trade_task = asyncio.create_task(trade_service.start_background_monitor())
     trade_service._monitor_task = trade_task
 
+    bot_task = asyncio.create_task(auto_bot_service.start_background_bot())
+    auto_bot_service._task = bot_task
+
     yield
     # Shutdown: Cleanly cancel background tasks
     telegram_service.stop_background_scanner()
     trade_service.stop_background_monitor()
+    auto_bot_service.stop_background_bot()
     try:
         await bg_task
     except asyncio.CancelledError:
         pass
     try:
         await trade_task
+    except asyncio.CancelledError:
+        pass
+    try:
+        await bot_task
     except asyncio.CancelledError:
         pass
 
@@ -91,6 +101,7 @@ app.include_router(trade_router)
 app.include_router(telegram_router)
 app.include_router(iti_router)
 app.include_router(news_router)
+app.include_router(bot_router)
 
 @app.get("/health")
 def health_check():

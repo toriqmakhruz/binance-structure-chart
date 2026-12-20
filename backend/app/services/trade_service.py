@@ -138,8 +138,12 @@ class TradeService:
 
         diff = (close_price - entry_p) if is_long else (entry_p - close_price)
         gross_pnl = round(diff * qty, 2)
-        # Realistic Binance Futures taker fee (0.05% of notional)
-        fee = round(close_price * qty * 0.0005, 4)
+        # Realistic Binance Futures round-trip fees: entry (0.02% maker LIMIT / 0.05% taker MARKET) + exit (0.05% taker)
+        is_limit_entry = (str(p.get("type", "MARKET")).upper() == "LIMIT")
+        entry_fee_rate = 0.0002 if is_limit_entry else 0.0005
+        entry_fee = entry_p * qty * entry_fee_rate
+        exit_fee = close_price * qty * 0.0005
+        fee = round(entry_fee + exit_fee, 4)
         net_pnl = round(gross_pnl - fee, 2)
         roe = round((net_pnl / margin) * 100, 2) if margin > 0 else 0.0
 
@@ -167,15 +171,27 @@ class TradeService:
         self._paper_wallet["USDT"] = round(self._paper_wallet.get("USDT", 10000.0) + margin + net_pnl, 2)
         return net_pnl
 
+    def reset_paper_wallet(self, balance_usdt: float = 10000.0) -> Dict[str, Any]:
+        """Reset virtual paper trading wallet balance, open positions, and history."""
+        clean_bal = max(10.0, round(float(balance_usdt), 2))
+        self._paper_wallet = {"USDT": clean_bal}
+        self._paper_positions = []
+        self._paper_history = []
+        self._save_paper_data()
+        self._positions_cache.clear()
+        self._orders_cache.clear()
+        self._history_cache.clear()
+        return {"success": True, "balance_usdt": clean_bal, "message": f"Saldo Paper Trading direset ke ${clean_bal:,.2f} USDT."}
+
     async def _check_paper_positions_tp_sl(self) -> int:
         """
-        Check all active paper trading positions against live market prices.
-        Automatically closes positions and executes Take Profit or Stop Loss
-        when price triggers are hit, updating virtual wallet balance and history.
-        Returns the number of positions closed.
+        Check all active paper trading positions and pending LIMIT orders against live market prices.
+        - Fills pending NEW limit orders when live price reaches limit price.
+        - Automatically closes FILLED positions when TP or SL triggers are hit.
         """
+        pending_limits = [p for p in self._paper_positions if p.get("status") == "NEW"]
         active_pos = [p for p in self._paper_positions if p.get("status") == "FILLED"]
-        if not active_pos:
+        if not active_pos and not pending_limits:
             return 0
 
         # Fetch live prices for active symbols
@@ -188,9 +204,25 @@ class TradeService:
             logger.debug(f"Failed fetching live prices for paper position TP/SL check: {e}")
             return 0
 
+        changed = False
         closed_count = 0
         now_ms = int(time.time() * 1000)
 
+        # 1. Check pending LIMIT orders for fills
+        for p in list(pending_limits):
+            sym = p.get("symbol")
+            cur_p = price_map.get(sym)
+            if not cur_p or cur_p <= 0:
+                continue
+            limit_p = float(p.get("price", 0))
+            is_long = (p.get("side") == "BUY")
+            if (is_long and cur_p <= limit_p) or (not is_long and cur_p >= limit_p):
+                p["status"] = "FILLED"
+                p["time"] = int(time.time())
+                changed = True
+                logger.info(f"[Paper Trading] Pending LIMIT {p.get('side')} {sym} FILLED at ${limit_p}")
+
+        # 2. Check FILLED positions for TP/SL hits
         for p in list(active_pos):
             sym = p.get("symbol")
             cur_p = price_map.get(sym)
@@ -231,7 +263,7 @@ class TradeService:
                 closed_count += 1
                 logger.info(f"[Paper Trading] Position {sym} auto-closed: {reason} at {close_price}")
 
-        if closed_count > 0:
+        if closed_count > 0 or changed:
             self._save_paper_data()
             self._positions_cache.clear()
             self._orders_cache.clear()
@@ -958,6 +990,20 @@ class TradeService:
 
             self._paper_wallet["USDT"] = max(0.0, current_usdt - req_margin)
 
+            # Determine if LIMIT order should rest as NEW or fill immediately
+            paper_status = "FILLED"
+            if order_type_clean == "LIMIT" and final_price:
+                try:
+                    from .binance_service import BinanceService
+                    bs = BinanceService()
+                    live_tickers = await bs.get_live_ticker_batch(market=market_clean)
+                    live_p = next((float(t["c"]) for t in live_tickers if t.get("s") == sym_clean), None)
+                    if live_p and live_p > 0:
+                        if (side_clean == "BUY" and final_price < live_p) or (side_clean == "SELL" and final_price > live_p):
+                            paper_status = "NEW"
+                except Exception:
+                    pass
+
             paper_pos = {
                 "id": str(order_id),
                 "symbol": sym_clean,
@@ -970,7 +1016,7 @@ class TradeService:
                 "stop_loss": stop_loss,
                 "take_profit": take_profit,
                 "time": int(time.time()),
-                "status": "FILLED"
+                "status": paper_status
             }
             self._paper_positions.append(paper_pos)
             self._save_paper_data()
@@ -984,9 +1030,9 @@ class TradeService:
                 "symbol": sym_clean,
                 "side": side_clean,
                 "type": order_type_clean,
-                "executed_qty": final_qty,
+                "executed_qty": final_qty if paper_status == "FILLED" else 0.0,
                 "avg_price": exec_price,
-                "status": "FILLED",
+                "status": paper_status,
                 "leverage": leverage if market_clean == "futures" else 1,
                 "stop_loss": stop_loss,
                 "take_profit": take_profit,
@@ -994,7 +1040,11 @@ class TradeService:
                     "stop_loss": stop_loss,
                     "take_profit": take_profit
                 },
-                "message": f"Order Paper Trading {side_clean} {final_qty} {sym_clean} berhasil dibuka (Simulasi)."
+                "message": (
+                    f"Limit Order Paper Trading {side_clean} {final_qty} {sym_clean} @ ${exec_price} dipasang (Menunggu Harga)."
+                    if paper_status == "NEW"
+                    else f"Order Paper Trading {side_clean} {final_qty} {sym_clean} berhasil dibuka (Simulasi)."
+                )
             }
 
         # 3. Real Binance API Execution (Demo Testnet or Live Production)
