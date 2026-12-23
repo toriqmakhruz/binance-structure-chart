@@ -11,9 +11,11 @@ from .api.telegram_routes import telegram_router
 from .api.iti_routes import iti_router
 from .api.news_routes import news_router
 from .api.bot_routes import bot_router
+from .api.arena_routes import arena_router
 from .services.telegram_service import telegram_service
 from .services.trade_service import trade_service
 from .services.auto_bot_service import auto_bot_service
+from .services.bot_arena_service import bot_arena_service
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,11 +34,15 @@ async def lifespan(app: FastAPI):
     bot_task = asyncio.create_task(auto_bot_service.start_background_bot())
     auto_bot_service._task = bot_task
 
+    arena_task = asyncio.create_task(bot_arena_service.start_background_arena())
+    bot_arena_service._task = arena_task
+
     yield
     # Shutdown: Cleanly cancel background tasks
     telegram_service.stop_background_scanner()
     trade_service.stop_background_monitor()
     auto_bot_service.stop_background_bot()
+    bot_arena_service.stop_background_arena()
     try:
         await bg_task
     except asyncio.CancelledError:
@@ -47,6 +53,10 @@ async def lifespan(app: FastAPI):
         pass
     try:
         await bot_task
+    except asyncio.CancelledError:
+        pass
+    try:
+        await arena_task
     except asyncio.CancelledError:
         pass
 
@@ -91,7 +101,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1|38\.47\.191\.164|202\.134\.242\.16)(:\d+)?",
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -102,6 +112,7 @@ app.include_router(telegram_router)
 app.include_router(iti_router)
 app.include_router(news_router)
 app.include_router(bot_router)
+app.include_router(arena_router)
 
 @app.get("/health")
 def health_check():

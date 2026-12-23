@@ -6,6 +6,7 @@ import { RightSidebar } from './components/HUD/RightSidebar'
 import { SettingsDrawer } from './components/Settings/SettingsDrawer'
 import { TelegramAlertModal } from './components/Settings/TelegramAlertModal'
 import { AutoBotModal } from './components/Trade/AutoBotModal'
+import { BotArenaWorkspace } from './components/Trade/BotArenaWorkspace'
 import { AutoFibModal } from './components/Settings/AutoFibModal'
 import { VpvrModal } from './components/Settings/VpvrModal'
 import { OrderflowModal } from './components/Settings/OrderflowModal'
@@ -154,8 +155,8 @@ export function App() {
     readStoredJson<LayerVisibility>('cp_layer_visibility', DEFAULT_VISIBILITY, true)
   )
 
-  // Active Workspace: 'chart' | 'news'
-  const [activeWorkspace, setActiveWorkspace] = useState<'chart' | 'news'>('chart')
+  // Active Workspace: 'chart' | 'news' | 'arena'
+  const [activeWorkspace, setActiveWorkspace] = useState<'chart' | 'news' | 'arena'>('chart')
 
   useEffect(() => {
     const handleOpenWorkspace = (e: any) => {
@@ -1383,12 +1384,13 @@ export function App() {
         onOpenLiquidityMatrix={() => setIsLiquidityMatrixOpen(true)}
         activeWorkspace={activeWorkspace}
         onToggleNewsWorkspace={() => setActiveWorkspace((prev) => (prev === 'news' ? 'chart' : 'news'))}
+        onToggleArenaWorkspace={() => setActiveWorkspace((prev) => (prev === 'arena' ? 'chart' : 'arena'))}
       />
 
-      {/* 2. Interactive Chart Workspace / Full-Page News Center with Bottom Trading Dashboard */}
+      {/* 2. Interactive Chart Workspace / Full-Page News Center / Multi-Bot Arena */}
       <main className="flex-1 h-full min-h-0 relative overflow-hidden bg-[#0b0e14] flex flex-col">
         <div className="flex-1 w-full h-full min-h-0 relative overflow-hidden">
-          <div className={activeWorkspace === 'news' ? 'hidden' : 'w-full h-full'}>
+          <div className={activeWorkspace !== 'chart' ? 'hidden' : 'w-full h-full'}>
             <ErrorBoundary fallbackTitle="Chart Workspace Terkendala">
               <ChartContainer
                 symbol={symbol}
@@ -1456,6 +1458,18 @@ export function App() {
                   setActiveWorkspace('chart')
                 }}
                 onBackToChart={() => setActiveWorkspace('chart')}
+              />
+            </ErrorBoundary>
+          )}
+          {activeWorkspace === 'arena' && (
+            <ErrorBoundary fallbackTitle="Multi-Bot Arena Terkendala">
+              <BotArenaWorkspace
+                onBackToChart={() => setActiveWorkspace('chart')}
+                onSelectSymbol={(sym) => {
+                  handleSelectSymbol(sym)
+                  setActiveWorkspace('chart')
+                }}
+                onOpenMainBot={() => setIsAutoBotModalOpen(true)}
               />
             </ErrorBoundary>
           )}

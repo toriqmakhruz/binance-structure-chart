@@ -1,0 +1,1119 @@
+import React, { useState, useEffect, useCallback } from 'react'
+import {
+  Trophy,
+  Zap,
+  Snowflake,
+  Dices,
+  Shield,
+  ArrowLeft,
+  RefreshCw,
+  Power,
+  Play,
+  RotateCcw,
+  Trash2,
+  Sliders,
+  Activity,
+  BookOpen,
+  XCircle,
+  TrendingUp,
+  AlertTriangle
+} from 'lucide-react'
+import {
+  ArenaOverviewResponse,
+  ArenaBotDetail,
+  ArenaBotConfig,
+  fetchArenaOverview,
+  updateArenaBotConfig,
+  scanArenaBotNow,
+  scanAllArenaBots,
+  resetArenaBot,
+  clearArenaBotJournal,
+  closeArenaPosition,
+  closeAllArenaPositions
+} from '../../services/api'
+import { formatPrice } from '../../utils/formatters'
+
+interface BotArenaWorkspaceProps {
+  onBackToChart: () => void
+  onSelectSymbol: (symbol: string) => void
+  onOpenMainBot: () => void
+}
+
+type ArenaTabId = 'leaderboard' | 'turbo_scalp' | 'snowball' | 'martingale'
+
+const ACCENT_MAP = {
+  emerald: {
+    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+    border: 'border-emerald-500/35',
+    glow: 'from-emerald-500/10 to-transparent',
+    tabActive: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/50',
+    icon: Shield
+  },
+  amber: {
+    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+    border: 'border-amber-500/35',
+    glow: 'from-amber-500/10 to-transparent',
+    tabActive: 'bg-amber-500/15 text-amber-300 border-amber-500/50',
+    icon: Zap
+  },
+  cyan: {
+    badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40',
+    border: 'border-cyan-500/35',
+    glow: 'from-cyan-500/10 to-transparent',
+    tabActive: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/50',
+    icon: Snowflake
+  },
+  rose: {
+    badge: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+    border: 'border-rose-500/35',
+    glow: 'from-rose-500/10 to-transparent',
+    tabActive: 'bg-rose-500/15 text-rose-300 border-rose-500/50',
+    icon: Dices
+  }
+}
+
+export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
+  onBackToChart,
+  onSelectSymbol,
+  onOpenMainBot
+}) => {
+  const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
+  const [subView, setSubView] = useState<'overview' | 'settings' | 'journal'>('overview')
+  const [data, setData] = useState<ArenaOverviewResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  // Editable settings form state per selected bot
+  const [form, setForm] = useState<ArenaBotConfig | null>(null)
+  const [watchlistText, setWatchlistText] = useState('')
+  const [resetAmt, setResetAmt] = useState('500')
+
+  const loadOverview = useCallback(async () => {
+    try {
+      const res = await fetchArenaOverview()
+      setData(res)
+    } catch {
+      // ignore transient network blip
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadOverview()
+    const timer = setInterval(loadOverview, 8000)
+    return () => clearInterval(timer)
+  }, [loadOverview])
+
+  // Sync settings form whenever user switches bot tab
+  useEffect(() => {
+    if (activeTab === 'leaderboard' || !data?.bots?.[activeTab]) {
+      setForm(null)
+      return
+    }
+    const cfg = data.bots[activeTab].config
+    setForm({ ...cfg })
+    setWatchlistText((cfg.watchlist || []).join(', '))
+    setResetAmt(String(data.bots[activeTab].initial_balance || 500))
+    setSubView('overview')
+  }, [activeTab])
+
+  const selectedBot: ArenaBotDetail | null =
+    activeTab !== 'leaderboard' && data?.bots ? data.bots[activeTab] || null : null
+
+  const handleToggleBot = async (botId: string, nextEnabled: boolean) => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await updateArenaBotConfig(botId, { enabled: nextEnabled })
+      if (res.overview) setData(res.overview)
+      if (activeTab === botId && res.overview?.bots?.[botId]) {
+        setForm({ ...res.overview.bots[botId].config })
+      }
+      setNotice(nextEnabled ? `Bot ${botId} diaktifkan (RUNNING).` : `Bot ${botId} dijeda (STANDBY).`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveConfig = async (botId: string) => {
+    if (!form || busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const wl = watchlistText
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean)
+      const res = await updateArenaBotConfig(botId, {
+        ...form,
+        watchlist: wl.length > 0 ? wl : ['SOLUSDT', 'DOGEUSDT', 'SUIUSDT', 'ETHUSDT', 'BTCUSDT']
+      })
+      if (res.overview) setData(res.overview)
+      setNotice('Pengaturan bot berhasil disimpan & diterapkan.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleScanAll = async () => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await scanAllArenaBots()
+      if (res.overview) setData(res.overview)
+      const total = Object.values(res.signals_acted || {}).reduce((a, b) => a + b, 0)
+      setNotice(`Scan semua bot selesai: ${total} posisi baru terbuka.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleScanSingle = async (botId: string) => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await scanArenaBotNow(botId)
+      if (res.overview) setData(res.overview)
+      setNotice(`Scan selesai: ${res.signals_acted} sinyal dieksekusi.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleResetBot = async (botId: string) => {
+    const val = Number(resetAmt)
+    if (!Number.isFinite(val) || val < 10 || busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await resetArenaBot(botId, val)
+      if (res.overview) setData(res.overview)
+      setNotice(res.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleClearJournal = async (botId: string) => {
+    if (busy) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const res = await clearArenaBotJournal(botId)
+      if (res.overview) setData(res.overview)
+      setNotice(res.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleClosePos = async (botId: string, posId: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await closeArenaPosition(botId, posId)
+      if (res.overview) setData(res.overview)
+      setNotice(res.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCloseAll = async (botId: string) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await closeAllArenaPositions(botId)
+      if (res.overview) setData(res.overview)
+      setNotice(res.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const renderLeaderboard = () => {
+    const rows = data?.leaderboard || []
+    return (
+      <div className="space-y-4">
+        {/* Top Summary Banner */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          {rows.map((r) => {
+            const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
+            const Icon = theme.icon
+            const roiPos = r.roi_pct >= 0
+            return (
+              <div
+                key={r.id}
+                onClick={() => {
+                  if (r.is_main_bot) onOpenMainBot()
+                  else setActiveTab(r.id as ArenaTabId)
+                }}
+                className={`cursor-pointer rounded-xl bg-gradient-to-br ${theme.glow} bg-[#131823] border ${theme.border} p-4 hover:brightness-110 transition-all relative overflow-hidden`}
+              >
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <span className="text-xs font-mono font-black px-2 py-0.5 rounded bg-slate-900/90 border border-slate-700 text-amber-300">
+                      #{r.rank}
+                    </span>
+                    <Icon className="w-4 h-4 shrink-0 text-slate-200" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">{r.name}</div>
+                      <div className="text-[10px] font-mono text-slate-400">{r.badge} • {r.step_info}</div>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                      r.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {r.enabled ? 'RUN' : 'OFF'}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline justify-between mb-2">
+                  <div>
+                    <div className="text-[10px] text-slate-400">Equity Saat Ini</div>
+                    <div className="text-lg font-mono font-black text-white">${r.equity.toFixed(2)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-400">ROI / Net PnL</div>
+                    <div className={`text-sm font-mono font-black ${roiPos ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {roiPos ? '+' : ''}{r.roi_pct.toFixed(2)}% ({r.net_pnl >= 0 ? '+' : ''}${r.net_pnl.toFixed(2)})
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 pt-2.5 border-t border-slate-800/80 text-center">
+                  <div>
+                    <div className="text-[9px] text-slate-500">Win Rate</div>
+                    <div className="text-xs font-mono font-bold text-slate-200">{r.win_rate_pct.toFixed(1)}%</div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-500">Profit Factor</div>
+                    <div className="text-xs font-mono font-bold text-amber-300">{r.profit_factor.toFixed(2)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-500">Trade / Aktif</div>
+                    <div className="text-xs font-mono font-bold text-sky-300">{r.total_trades} / {r.open_trades}</div>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Full Head-to-Head Ranking Table */}
+        <div className="bg-[#12161f] border border-[#253044] rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#253044] flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-white">
+                Papan Peringkat Head-to-Head (Modal Awal Sama • Paper Trading Realistis + Fee)
+              </h3>
+            </div>
+            <span className="text-[10px] font-mono text-slate-400">Auto-refresh tiap 8 detik</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-[#161c28] text-[10px] font-mono uppercase text-slate-400 border-b border-[#253044]">
+                <tr>
+                  <th className="px-4 py-2.5">Rank</th>
+                  <th className="px-4 py-2.5">Bot & Strategi</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Modal Awal</th>
+                  <th className="px-4 py-2.5 text-right">Equity</th>
+                  <th className="px-4 py-2.5 text-right">ROI %</th>
+                  <th className="px-4 py-2.5 text-right">Net PnL</th>
+                  <th className="px-4 py-2.5 text-right">Win Rate</th>
+                  <th className="px-4 py-2.5 text-right">PF</th>
+                  <th className="px-4 py-2.5 text-right">Max DD</th>
+                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70 font-mono">
+                {rows.map((r) => {
+                  const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
+                  return (
+                    <tr key={r.id} className="hover:bg-[#182030]/70 transition-colors">
+                      <td className="px-4 py-3 font-black text-amber-300">#{r.rank}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-sans font-bold text-white">{r.name}</div>
+                        <div className="flex items-center space-x-1.5 mt-0.5">
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded border ${theme.badge}`}>{r.badge}</span>
+                          <span className="text-[10px] text-slate-400">{r.step_info}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            r.enabled
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {r.enabled ? 'RUNNING' : 'STANDBY'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-slate-400">${r.initial_balance.toFixed(2)}</td>
+                      <td className="px-4 py-3 text-right font-bold text-white">${r.equity.toFixed(2)}</td>
+                      <td className={`px-4 py-3 text-right font-bold ${r.roi_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {r.roi_pct >= 0 ? '+' : ''}{r.roi_pct.toFixed(2)}%
+                      </td>
+                      <td className={`px-4 py-3 text-right font-bold ${r.net_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {r.net_pnl >= 0 ? '+' : ''}${r.net_pnl.toFixed(2)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-slate-200">{r.win_rate_pct.toFixed(1)}% ({r.total_trades})</td>
+                      <td className="px-4 py-3 text-right text-amber-300">{r.profit_factor.toFixed(2)}</td>
+                      <td className="px-4 py-3 text-right text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</td>
+                      <td className="px-4 py-3 text-right">
+                        {r.is_main_bot ? (
+                          <button
+                            type="button"
+                            onClick={onOpenMainBot}
+                            className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 text-[11px] font-sans font-bold cursor-pointer"
+                          >
+                            Buka Bot 15m
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(r.id as ArenaTabId)}
+                            className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 text-[11px] font-sans font-bold cursor-pointer"
+                          >
+                            Dashboard →
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const renderBotDashboard = (bot: ArenaBotDetail) => {
+    const theme = ACCENT_MAP[bot.accent] || ACCENT_MAP.amber
+    const Icon = theme.icon
+    const isRunning = Boolean(bot.config.enabled)
+    const kpi = bot.kpi
+    const st = bot.strategy_state
+
+    return (
+      <div className="space-y-4">
+        {/* Bot Header Banner */}
+        <div className={`rounded-xl bg-gradient-to-r ${theme.glow} bg-[#131823] border ${theme.border} p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3`}>
+          <div className="flex items-start space-x-3">
+            <div className={`p-2.5 rounded-xl border ${theme.badge}`}>
+              <Icon className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center flex-wrap gap-2">
+                <h2 className="text-base font-bold text-white">{bot.name}</h2>
+                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${theme.badge}`}>
+                  TF {bot.config.timeframe} • {bot.config.leverage}x
+                </span>
+                <span
+                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                    isRunning
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 animate-pulse'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {isRunning ? 'RUNNING 24/7' : 'STANDBY'}
+                </span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                  {bot.step_label} • Risk Aktif: {bot.effective_risk_pct}%
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1">{bot.description}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleToggleBot(bot.id, !isRunning)}
+              disabled={busy}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                isRunning
+                  ? 'bg-rose-600/90 hover:bg-rose-500 text-white'
+                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>{isRunning ? 'Matikan Bot' : 'Nyalakan Bot'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScanSingle(bot.id)}
+              disabled={busy}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1d2536] hover:bg-[#263147] border border-[#32405c] text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <Play className="w-3.5 h-3.5 text-sky-400" />
+              <span>Scan Sekarang</span>
+            </button>
+            {bot.positions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleCloseAll(bot.id)}
+                disabled={busy}
+                className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>Tutup Semua ({bot.positions.length})</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Circuit Breaker Alert */}
+        {bot.daily_stats.circuit_breaker_tripped && (
+          <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-center space-x-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>
+              <strong>CIRCUIT BREAKER AKTIF:</strong> {bot.daily_stats.circuit_breaker_reason} Nyalakan bot kembali secara manual jika ingin melanjutkan.
+            </span>
+          </div>
+        )}
+
+        {/* Strategy Progress Ladder for Snowball / Martingale */}
+        {(bot.strategy_type === 'snowball_anti_martingale' || bot.strategy_type === 'martingale_recovery') && (
+          <div className="bg-[#12161f] border border-[#253044] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold text-white uppercase tracking-wider">
+                {bot.strategy_type === 'snowball_anti_martingale'
+                  ? `❄️ Tangga Snowball (Target Jackpot ${bot.config.max_steps} Win Beruntun • Pengali ${bot.config.multiplier}x)`
+                  : `🎲 Tangga Martingale Terkontrol (Hard-Cap Max ${bot.config.max_steps} Step • Pengali ${bot.config.multiplier}x)`}
+              </div>
+              <div className="text-[11px] text-slate-400 mt-0.5">
+                {bot.strategy_type === 'snowball_anti_martingale'
+                  ? `Jackpot Tercapai: ${st.jackpots_hit}x • Streak Terbaik: ${st.best_streak} Win`
+                  : `Hard-Reset Tercapai: ${st.hard_resets}x • Streak Menang Terbaik: ${st.best_streak} Win`}
+              </div>
+            </div>
+            <div className="flex items-center space-x-1.5">
+              {Array.from({ length: Math.max(1, bot.config.max_steps) }).map((_, idx) => {
+                const stepNum = idx + 1
+                const isCur = stepNum === st.current_step
+                const isDone = stepNum < st.current_step
+                const stepRisk = (bot.config.risk_per_trade_pct * Math.pow(bot.config.multiplier, idx)).toFixed(1)
+                return (
+                  <div
+                    key={stepNum}
+                    className={`px-2.5 py-1.5 rounded-lg border text-center font-mono ${
+                      isCur
+                        ? theme.tabActive + ' ring-1 ring-white/20'
+                        : isDone
+                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                        : 'bg-[#0d1118] border-slate-800 text-slate-500'
+                    }`}
+                  >
+                    <div className="text-[9px] font-bold">STEP {stepNum}</div>
+                    <div className="text-[11px] font-black">{stepRisk}%</div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Equity</div>
+            <div className="text-sm font-mono font-black text-white">${bot.equity.toFixed(2)}</div>
+            <div className="text-[10px] font-mono text-slate-500">Free ${bot.wallet_usdt.toFixed(1)}</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">ROI %</div>
+            <div className={`text-sm font-mono font-black ${kpi.roi_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {kpi.roi_pct >= 0 ? '+' : ''}{kpi.roi_pct.toFixed(2)}%
+            </div>
+            <div className="text-[10px] font-mono text-slate-500">Modal ${bot.initial_balance}</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Net PnL</div>
+            <div className={`text-sm font-mono font-black ${kpi.net_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {kpi.net_pnl >= 0 ? '+' : ''}${kpi.net_pnl.toFixed(2)}
+            </div>
+            <div className="text-[10px] font-mono text-slate-500">uPnL {bot.unrealized_pnl >= 0 ? '+' : ''}${bot.unrealized_pnl.toFixed(2)}</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Win Rate</div>
+            <div className="text-sm font-mono font-black text-sky-300">{kpi.win_rate_pct.toFixed(1)}%</div>
+            <div className="text-[10px] font-mono text-slate-500">{kpi.wins}W / {kpi.losses}L</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Realized R:R</div>
+            <div className="text-sm font-mono font-black text-white">1 : {kpi.realized_rr.toFixed(2)}</div>
+            <div className="text-[10px] font-mono text-slate-500">+${kpi.avg_win} / -${kpi.avg_loss}</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Profit Factor</div>
+            <div className="text-sm font-mono font-black text-amber-300">{kpi.profit_factor.toFixed(2)}</div>
+            <div className="text-[10px] font-mono text-slate-500">{kpi.total_trades} closed</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Total Fee</div>
+            <div className="text-sm font-mono font-black text-slate-300">${kpi.total_fees.toFixed(2)}</div>
+            <div className="text-[10px] font-mono text-slate-500">{bot.config.order_type}</div>
+          </div>
+          <div className="bg-[#12161f] border border-[#253044] rounded-lg p-3">
+            <div className="text-[10px] text-slate-400">Max Drawdown</div>
+            <div className="text-sm font-mono font-black text-rose-400">-{kpi.max_drawdown_pct.toFixed(2)}%</div>
+            <div className="text-[10px] font-mono text-slate-500">Limit -{bot.config.daily_loss_limit_pct}%/hr</div>
+          </div>
+        </div>
+
+        {/* Sub-Tabs inside Bot Dashboard */}
+        <div className="flex items-center space-x-2 border-b border-[#253044] pb-2">
+          <button
+            type="button"
+            onClick={() => setSubView('overview')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'overview'
+                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Posisi Aktif ({bot.positions.length}) & Log Live</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('journal')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'journal'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Jurnal Trade ({bot.journal.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('settings')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'settings'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Pengaturan & Reset Modal</span>
+          </button>
+        </div>
+
+        {/* Sub-View 1: Active Positions + Logs */}
+        {subView === 'overview' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Active Positions */}
+            <div className="bg-[#12161f] border border-[#253044] rounded-xl p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-white flex items-center space-x-1.5">
+                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                  <span>Posisi Aktif ({bot.positions.length}/{bot.config.max_concurrent_positions})</span>
+                </h4>
+              </div>
+              {bot.positions.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-500 border border-dashed border-slate-800 rounded-lg">
+                  Belum ada posisi terbuka. Bot sedang memindai market TF {bot.config.timeframe} tiap 35 detik.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {bot.positions.map((p) => {
+                    const isLong = p.side === 'LONG'
+                    const posPnl = p.unrealized_pnl >= 0
+                    return (
+                      <div key={p.id} className="bg-[#0d1118] border border-slate-800 rounded-lg p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center space-x-2">
+                            <span className="font-mono font-black text-sm text-white">{p.symbol}</span>
+                            <span
+                              className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                                isLong ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                              }`}
+                            >
+                              {p.side} {p.leverage}x
+                            </span>
+                            <span className="text-[10px] font-mono text-slate-400">{p.step_label}</span>
+                            {p.be_moved && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                                SL+ BE
+                              </span>
+                            )}
+                          </div>
+                          <div className={`font-mono text-xs font-black ${posPnl ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {posPnl ? '+' : ''}${p.unrealized_pnl.toFixed(2)} ({p.roe_pct >= 0 ? '+' : ''}{p.roe_pct.toFixed(1)}%)
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2 text-[11px] font-mono">
+                          <div>
+                            <div className="text-[9px] text-slate-500">Entry</div>
+                            <div className="text-slate-200">${formatPrice(p.entry_price)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-slate-500">Mark</div>
+                            <div className="text-sky-300">${formatPrice(p.mark_price)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-rose-400">Stop Loss</div>
+                            <div className="text-rose-300">${formatPrice(p.stop_loss)}</div>
+                          </div>
+                          <div>
+                            <div className="text-[9px] text-emerald-400">Take Profit</div>
+                            <div className="text-emerald-300">${formatPrice(p.take_profit)}</div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
+                          <span className="text-[10px] text-slate-400 truncate max-w-[60%]">{p.reason}</span>
+                          <div className="flex items-center space-x-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onSelectSymbol(p.symbol)}
+                              className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[10px] font-bold cursor-pointer"
+                            >
+                              📊 Chart
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleClosePos(bot.id, p.id)}
+                              disabled={busy}
+                              className="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[10px] font-bold cursor-pointer"
+                            >
+                              Tutup
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Live Activity Logs */}
+            <div className="bg-[#12161f] border border-[#253044] rounded-xl p-4">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-white mb-3 flex items-center space-x-1.5">
+                <Activity className="w-4 h-4 text-sky-400" />
+                <span>Log Aktivitas {bot.name}</span>
+              </h4>
+              <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1 font-mono text-[11px]">
+                {bot.logs.map((lg) => (
+                  <div key={lg.id} className="p-2 rounded bg-[#0d1118] border border-slate-800/70 flex items-start space-x-2">
+                    <span className="text-slate-500 shrink-0">[{lg.time_str}]</span>
+                    <span
+                      className={
+                        lg.level === 'SUCCESS'
+                          ? 'text-emerald-300'
+                          : lg.level === 'WARN'
+                          ? 'text-amber-300'
+                          : lg.level === 'ERROR'
+                          ? 'text-rose-400'
+                          : 'text-slate-300'
+                      }
+                    >
+                      {lg.message}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Sub-View 2: Independent Journal */}
+        {subView === 'journal' && (
+          <div className="bg-[#12161f] border border-[#253044] rounded-xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#253044] flex items-center justify-between">
+              <span className="text-xs font-bold text-white">Riwayat Trade Tertutup — {bot.name}</span>
+              <button
+                type="button"
+                onClick={() => handleClearJournal(bot.id)}
+                disabled={busy}
+                className="flex items-center space-x-1 px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Bersihkan Jurnal</span>
+              </button>
+            </div>
+            {bot.journal.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">Belum ada trade yang selesai ditutup.</div>
+            ) : (
+              <div className="overflow-x-auto max-h-[420px]">
+                <table className="w-full text-[11px] font-mono text-left">
+                  <thead className="bg-[#161c28] text-[10px] uppercase text-slate-400 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2">Waktu</th>
+                      <th className="px-3 py-2">Pair</th>
+                      <th className="px-3 py-2">Step</th>
+                      <th className="px-3 py-2 text-right">Entry</th>
+                      <th className="px-3 py-2 text-right">Exit</th>
+                      <th className="px-3 py-2 text-right">Fee</th>
+                      <th className="px-3 py-2 text-right">Net PnL</th>
+                      <th className="px-3 py-2 text-right">ROE</th>
+                      <th className="px-3 py-2">Alasan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {bot.journal.map((j) => (
+                      <tr key={j.id} className="hover:bg-[#182030]/60">
+                        <td className="px-3 py-2 text-slate-400">{j.closed_at_str}</td>
+                        <td className="px-3 py-2">
+                          <span className="font-bold text-white">{j.symbol}</span>{' '}
+                          <span className={j.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}>{j.side}</span>
+                        </td>
+                        <td className="px-3 py-2 text-slate-300">{j.step_label}</td>
+                        <td className="px-3 py-2 text-right text-slate-300">${formatPrice(j.entry_price)}</td>
+                        <td className="px-3 py-2 text-right text-slate-300">${formatPrice(j.close_price)}</td>
+                        <td className="px-3 py-2 text-right text-slate-400">-${j.fee.toFixed(2)}</td>
+                        <td className={`px-3 py-2 text-right font-bold ${j.realized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {j.realized_pnl >= 0 ? '+' : ''}${j.realized_pnl.toFixed(2)}
+                        </td>
+                        <td className={`px-3 py-2 text-right ${j.roe_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {j.roe_pct >= 0 ? '+' : ''}{j.roe_pct.toFixed(1)}%
+                        </td>
+                        <td className="px-3 py-2 font-sans text-slate-400">{j.close_reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sub-View 3: Per-Bot Settings & Reset Wallet */}
+        {subView === 'settings' && form && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="lg:col-span-2 bg-[#12161f] border border-[#253044] rounded-xl p-4 space-y-4">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-white">Pengaturan Strategi — {bot.name}</h4>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Timeframe</span>
+                  <select
+                    value={form.timeframe}
+                    onChange={(e) => setForm({ ...form, timeframe: e.target.value as any })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  >
+                    <option value="1m">1m (Ekstrem)</option>
+                    <option value="3m">3m (Turbo)</option>
+                    <option value="5m">5m (Scalp Ideal)</option>
+                    <option value="15m">15m (Stabil)</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Base Risk / Trade (%)</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.2"
+                    max="25"
+                    value={form.risk_per_trade_pct}
+                    onChange={(e) => setForm({ ...form, risk_per_trade_pct: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Leverage (x)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={form.leverage}
+                    onChange={(e) => setForm({ ...form, leverage: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Target Net R:R</span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="1.0"
+                    max="6.0"
+                    value={form.min_rr}
+                    onChange={(e) => setForm({ ...form, min_rr: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Max Posisi Bersamaan</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="6"
+                    value={form.max_concurrent_positions}
+                    onChange={(e) => setForm({ ...form, max_concurrent_positions: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Daily Loss Limit (%)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={form.daily_loss_limit_pct}
+                    onChange={(e) => setForm({ ...form, daily_loss_limit_pct: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[11px] text-slate-400">Cooldown / Pair (Menit)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="120"
+                    value={form.cooldown_minutes}
+                    onChange={(e) => setForm({ ...form, cooldown_minutes: Number(e.target.value) })}
+                    className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                  />
+                </label>
+
+                {bot.strategy_type !== 'turbo_momentum' && (
+                  <>
+                    <label className="space-y-1">
+                      <span className="text-[11px] text-slate-400">Pengali Lot (Multiplier)</span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="1.0"
+                        max="3.0"
+                        value={form.multiplier}
+                        onChange={(e) => setForm({ ...form, multiplier: Number(e.target.value) })}
+                        className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                      />
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[11px] text-slate-400">
+                        {bot.strategy_type === 'snowball_anti_martingale' ? 'Target Streak Jackpot' : 'Max Step Hard-Cap'}
+                      </span>
+                      <input
+                        type="number"
+                        min="2"
+                        max="6"
+                        value={form.max_steps}
+                        onChange={(e) => setForm({ ...form, max_steps: Number(e.target.value) })}
+                        className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+
+              <label className="block space-y-1 text-xs">
+                <span className="text-[11px] text-slate-400">Watchlist Koin (pisahkan koma)</span>
+                <input
+                  type="text"
+                  value={watchlistText}
+                  onChange={(e) => setWatchlistText(e.target.value)}
+                  className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-3 py-1.5 text-white font-mono"
+                />
+              </label>
+
+              <div className="flex items-center justify-between pt-2">
+                <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.auto_be_enabled}
+                    onChange={(e) => setForm({ ...form, auto_be_enabled: e.target.checked })}
+                    className="rounded border-slate-600"
+                  />
+                  <span>Aktifkan Auto-Breakeven SL+ (+0.16% setelah profit {form.auto_be_r_trigger}R)</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => handleSaveConfig(bot.id)}
+                  disabled={busy}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Simpan Pengaturan
+                </button>
+              </div>
+            </div>
+
+            {/* Reset Modal Card */}
+            <div className="bg-[#12161f] border border-[#253044] rounded-xl p-4 space-y-3 h-fit">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center space-x-1.5">
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Saldo Khusus Bot Ini</span>
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                Mereset saldo virtual, posisi aktif, streak/step, dan jurnal khusus untuk <strong>{bot.name}</strong> saja tanpa mengganggu bot lainnya.
+              </p>
+              <div className="flex items-center space-x-2">
+                <input
+                  type="number"
+                  min="10"
+                  value={resetAmt}
+                  onChange={(e) => setResetAmt(e.target.value)}
+                  className="flex-1 bg-[#0d1118] border border-slate-700 rounded-lg px-3 py-1.5 text-white font-mono text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleResetBot(bot.id)}
+                  disabled={busy}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Reset $
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="w-full h-full flex flex-col bg-[#0b0e14] text-slate-200 overflow-hidden select-none">
+      {/* Top Arena Header */}
+      <div className="px-5 py-3 bg-[#111621] border-b border-[#253044] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={onBackToChart}
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2232] hover:bg-[#232e44] border border-[#2f3d58] text-slate-300 text-xs font-semibold cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Chart</span>
+          </button>
+          <div className="flex items-center space-x-2">
+            <Trophy className="w-5 h-5 text-amber-400" />
+            <div>
+              <h1 className="text-sm font-black tracking-wide text-white">
+                Multi-Bot Scalping Arena — Uji Performa 4 Bot Independen
+              </h1>
+              <p className="text-[11px] text-slate-400">
+                Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={handleScanAll}
+            disabled={busy}
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Scan Semua Bot</span>
+          </button>
+          <button
+            type="button"
+            onClick={loadOverview}
+            disabled={busy}
+            className="p-1.5 rounded-lg bg-[#1a2232] hover:bg-[#232e44] border border-[#2f3d58] text-slate-300 cursor-pointer"
+            title="Refresh Data Arena"
+          >
+            <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Separate Bot Dashboard Tabs */}
+      <div className="px-5 py-2.5 bg-[#0f131d] border-b border-[#20293b] flex items-center space-x-2 overflow-x-auto shrink-0">
+        <button
+          type="button"
+          onClick={() => setActiveTab('leaderboard')}
+          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'leaderboard'
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+              : 'bg-[#151b28] text-slate-400 border-slate-800 hover:text-white'
+          }`}
+        >
+          <Trophy className="w-3.5 h-3.5" />
+          <span>🏆 Leaderboard (4 Bot)</span>
+        </button>
+
+        {(['turbo_scalp', 'snowball', 'martingale'] as const).map((id) => {
+          const b = data?.bots?.[id]
+          const theme = ACCENT_MAP[b?.accent || 'amber']
+          const Icon = theme.icon
+          const active = activeTab === id
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap cursor-pointer transition-all ${
+                active ? theme.tabActive : 'bg-[#151b28] text-slate-400 border-slate-800 hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{b ? b.name : id}</span>
+              {b && (
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                    b.kpi.roi_pct >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                  }`}
+                >
+                  {b.kpi.roi_pct >= 0 ? '+' : ''}{b.kpi.roi_pct.toFixed(1)}%
+                </span>
+              )}
+              {b?.config.enabled && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+            </button>
+          )
+        })}
+
+        <button
+          type="button"
+          onClick={onOpenMainBot}
+          className="ml-auto flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/35 whitespace-nowrap cursor-pointer"
+        >
+          <Shield className="w-3.5 h-3.5" />
+          <span>Dashboard Bot Utama (15m)</span>
+        </button>
+      </div>
+
+      {/* Notice Toast Bar */}
+      {notice && (
+        <div className="px-5 py-2 bg-sky-950/60 border-b border-sky-500/30 text-sky-200 text-xs flex items-center justify-between shrink-0">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="text-sky-400 hover:text-white text-xs cursor-pointer">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Main Scrollable Content */}
+      <div className="flex-1 overflow-y-auto p-5">
+        {loading && !data ? (
+          <div className="h-48 flex items-center justify-center text-xs text-slate-400 font-mono">
+            Memuat data Multi-Bot Scalping Arena...
+          </div>
+        ) : activeTab === 'leaderboard' ? (
+          renderLeaderboard()
+        ) : selectedBot ? (
+          renderBotDashboard(selectedBot)
+        ) : null}
+      </div>
+    </div>
+  )
+}

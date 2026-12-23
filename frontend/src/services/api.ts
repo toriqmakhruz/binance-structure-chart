@@ -864,6 +864,231 @@ export async function clearAutoBotJournal(): Promise<{ success: boolean; message
   return resp.json()
 }
 
+// ==========================================
+// MULTI-BOT SCALPING ARENA API
+// ==========================================
+
+export interface ArenaBotConfig {
+  enabled: boolean
+  timeframe: '1m' | '3m' | '5m' | '15m'
+  watchlist: string[]
+  risk_per_trade_pct: number
+  leverage: number
+  max_concurrent_positions: number
+  min_rr: number
+  daily_loss_limit_pct: number
+  cooldown_minutes: number
+  order_type: 'MARKET' | 'LIMIT'
+  auto_be_enabled: boolean
+  auto_be_r_trigger: number
+  multiplier: number
+  max_steps: number
+}
+
+export interface ArenaPosition {
+  id: string
+  symbol: string
+  side: 'LONG' | 'SHORT'
+  timeframe: string
+  order_type: string
+  status: string
+  entry_price: number
+  mark_price: number
+  stop_loss: number
+  take_profit: number
+  qty: number
+  margin: number
+  leverage: number
+  risk_pct: number
+  step_label: string
+  be_moved: boolean
+  reason: string
+  unrealized_pnl: number
+  roe_pct: number
+  opened_at_str: string
+}
+
+export interface ArenaJournalRecord {
+  id: string
+  symbol: string
+  side: 'LONG' | 'SHORT'
+  timeframe: string
+  entry_price: number
+  close_price: number
+  stop_loss: number
+  take_profit: number
+  qty: number
+  margin: number
+  leverage: number
+  gross_pnl: number
+  fee: number
+  realized_pnl: number
+  roe_pct: number
+  outcome: 'WIN' | 'LOSS' | 'BE'
+  close_reason: string
+  be_moved: boolean
+  step_label: string
+  opened_at_str: string
+  closed_at_str: string
+}
+
+export interface ArenaBotLog {
+  id: string
+  time: number
+  time_str: string
+  level: 'INFO' | 'SUCCESS' | 'WARN' | 'ERROR'
+  symbol: string
+  message: string
+}
+
+export interface ArenaBotKPI {
+  total_trades: number
+  open_trades: number
+  wins: number
+  losses: number
+  win_rate_pct: number
+  net_pnl: number
+  roi_pct: number
+  profit_factor: number
+  avg_win: number
+  avg_loss: number
+  realized_rr: number
+  total_fees: number
+  max_drawdown_pct: number
+}
+
+export interface ArenaBotDetail {
+  id: string
+  name: string
+  badge: string
+  accent: 'amber' | 'cyan' | 'rose' | 'emerald'
+  description: string
+  strategy_type: string
+  config: ArenaBotConfig
+  initial_balance: number
+  wallet_usdt: number
+  locked_margin: number
+  unrealized_pnl: number
+  equity: number
+  daily_stats: {
+    date: string
+    start_equity: number
+    realized_pnl: number
+    trades_executed: number
+    circuit_breaker_tripped: boolean
+    circuit_breaker_reason: string
+  }
+  strategy_state: {
+    current_step: number
+    current_streak: number
+    best_streak: number
+    jackpots_hit: number
+    hard_resets: number
+  }
+  effective_risk_pct: number
+  step_label: string
+  kpi: ArenaBotKPI
+  positions: ArenaPosition[]
+  journal: ArenaJournalRecord[]
+  logs: ArenaBotLog[]
+}
+
+export interface ArenaLeaderboardRow {
+  rank: number
+  id: string
+  name: string
+  badge: string
+  accent: 'amber' | 'cyan' | 'rose' | 'emerald'
+  is_main_bot: boolean
+  enabled: boolean
+  timeframe: string
+  equity: number
+  initial_balance: number
+  roi_pct: number
+  net_pnl: number
+  win_rate_pct: number
+  profit_factor: number
+  total_trades: number
+  open_trades: number
+  max_drawdown_pct: number
+  step_info: string
+}
+
+export interface ArenaOverviewResponse {
+  is_worker_running: boolean
+  leaderboard: ArenaLeaderboardRow[]
+  bots: Record<string, ArenaBotDetail>
+}
+
+export async function fetchArenaOverview(): Promise<ArenaOverviewResponse> {
+  const resp = await fetch(`${API_BASE}/arena/overview`)
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  return resp.json()
+}
+
+export async function updateArenaBotConfig(
+  botId: string,
+  updates: Partial<ArenaBotConfig>
+): Promise<{ success: boolean; overview?: ArenaOverviewResponse; message?: string }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updates)
+  })
+  return resp.json()
+}
+
+export async function scanArenaBotNow(
+  botId: string
+): Promise<{ success: boolean; signals_acted: number; overview?: ArenaOverviewResponse }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/scan`, { method: 'POST' })
+  return resp.json()
+}
+
+export async function scanAllArenaBots(): Promise<{
+  success: boolean
+  signals_acted: Record<string, number>
+  overview?: ArenaOverviewResponse
+}> {
+  const resp = await fetch(`${API_BASE}/arena/scan-all`, { method: 'POST' })
+  return resp.json()
+}
+
+export async function resetArenaBot(
+  botId: string,
+  balanceUsdt: number
+): Promise<{ success: boolean; message: string; overview?: ArenaOverviewResponse }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ balance_usdt: balanceUsdt })
+  })
+  return resp.json()
+}
+
+export async function clearArenaBotJournal(
+  botId: string
+): Promise<{ success: boolean; message: string; overview?: ArenaOverviewResponse }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/journal`, { method: 'DELETE' })
+  return resp.json()
+}
+
+export async function closeArenaPosition(
+  botId: string,
+  positionId: string
+): Promise<{ success: boolean; message: string; overview?: ArenaOverviewResponse }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/close/${positionId}`, { method: 'POST' })
+  return resp.json()
+}
+
+export async function closeAllArenaPositions(
+  botId: string
+): Promise<{ success: boolean; message: string; overview?: ArenaOverviewResponse }> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/close-all`, { method: 'POST' })
+  return resp.json()
+}
+
+
 
 
 
