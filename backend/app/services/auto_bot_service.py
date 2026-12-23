@@ -661,17 +661,22 @@ class AutoBotService:
 
             sym = str(r.get("symbol", "")).upper()
             direction = str(r.get("direction", "")).upper()
-            score = float(r.get("confluence_score", 0.0) or 0.0)
+            raw_score = float(r.get("confluence_score", 50.0) or 50.0)
+            # movement_res.confluence_score is 0..100 bullishness (0=Strong Bearish, 100=Strong Bullish)
+            # Convert to directional conviction score so SHORT setups (raw_score 5..30 => 70..95% conviction) pass!
+            dir_score = raw_score if direction == "LONG" else (100.0 - raw_score)
             rr = float(r.get("risk_reward_ratio", 0.0) or 0.0)
             entry_p = float(r.get("entry_price", 0.0) or 0.0)
+            live_p = float(r.get("current_price") or entry_p or 0.0)
             sl = float(r.get("stop_loss") or r.get("invalidation_price") or 0.0)
             tp = float(r.get("take_profit") or r.get("target_price") or 0.0)
 
-            # Normalize stop_loss & take_profit keys onto setup dict
+            # Normalize keys onto setup dict
             r["stop_loss"] = sl
             r["take_profit"] = tp
+            r["confluence_score"] = round(dir_score, 1)
 
-            if score < min_score or rr < min_rr or entry_p <= 0 or sl <= 0 or tp <= 0:
+            if dir_score < min_score or rr < min_rr or entry_p <= 0 or live_p <= 0 or sl <= 0 or tp <= 0:
                 continue
             if sym in open_syms:
                 continue
@@ -682,29 +687,54 @@ class AutoBotService:
             if setup_key in self._seen_setup_ids:
                 continue
 
+            # Anti-Chase & Live R:R Validation (prevents entering late and prevents 3x-4x oversized SL loss!)
+            order_type = str(self.config.get("order_type", "MARKET")).upper()
+            if order_type == "MARKET":
+                live_sl_dist = (live_p - sl) if direction == "LONG" else (sl - live_p)
+                live_tp_dist = (tp - live_p) if direction == "LONG" else (live_p - tp)
+                if live_sl_dist <= 0 or live_tp_dist <= 0:
+                    continue
+                actual_rr = live_tp_dist / live_sl_dist
+                if actual_rr < min_rr:
+                    self._seen_setup_ids[setup_key] = now
+                    self.add_log(
+                        "WARN",
+                        f"⏭️ {sym} {direction} dilewati (Anti-Chase): Harga live ${live_p} sudah lari, Live R:R tinggal 1:{actual_rr:.2f} (< 1:{min_rr:.1f}).",
+                        sym,
+                    )
+                    continue
+                effective_entry = live_p
+                effective_sl_dist = live_sl_dist
+                r["risk_reward_ratio"] = round(actual_rr, 2)
+                rr = round(actual_rr, 2)
+            else:
+                effective_entry = entry_p
+                effective_sl_dist = abs(entry_p - sl)
+                if effective_sl_dist <= 0:
+                    continue
+
             btc_ok, btc_reason = await self._check_btc_anchor_allows(sym, direction, market)
             if not btc_ok:
                 self._seen_setup_ids[setup_key] = now
                 self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {btc_reason}", sym)
                 continue
 
-            of_ok, of_reason = await self._check_coin_orderflow_allows(sym, direction, entry_p, market)
+            of_ok, of_reason = await self._check_coin_orderflow_allows(sym, direction, effective_entry, market)
             if not of_ok:
                 self._seen_setup_ids[setup_key] = now
                 self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {of_reason}", sym)
                 continue
 
-            # Position Sizing from Risk %
-            sl_dist = abs(entry_p - sl)
-            if sl_dist <= 0 or equity <= 0:
+            # Exact Position Sizing from Risk % using effective_sl_dist (so 1% risk = exactly ~1% loss at SL!)
+            if effective_sl_dist <= 0 or equity <= 0:
                 continue
             risk_usd = equity * (risk_pct / 100.0)
-            qty = risk_usd / sl_dist
-            # Cap notional to max leverage * 80% available equity per trade
+            qty = risk_usd / effective_sl_dist
+            # Cap notional per trade to safe margin ceiling
             leverage = int(self.config.get("leverage", 10))
-            max_notional = equity * leverage * 0.8
-            if qty * entry_p > max_notional:
-                qty = max_notional / entry_p
+            max_notional = equity * leverage * 0.45
+            if qty * effective_entry > max_notional:
+                qty = max_notional / effective_entry
 
             self._seen_setup_ids[setup_key] = now
             acted += 1
@@ -723,7 +753,7 @@ class AutoBotService:
                 }
                 self.add_log(
                     "INFO",
-                    f"📩 Sinyal {sym} {direction} (Score {score:.0f}%, R:R 1:{rr:.1f}) menunggu konfirmasi.",
+                    f"📩 Sinyal {sym} {direction} (Keyakinan {dir_score:.0f}%, Live R:R 1:{rr:.2f}) menunggu konfirmasi.",
                     sym,
                 )
                 await self._send_telegram_approval_prompt(pid, r, round(qty, 4))

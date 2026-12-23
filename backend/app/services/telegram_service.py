@@ -312,10 +312,12 @@ class TelegramService:
                 if isinstance(r, Exception) or not r:
                     continue
 
-                # Filter by user settings
+                # Filter by user settings (convert directional bearish score for SHORT setups)
                 rr = float(r.get("risk_reward_ratio", 0.0))
-                score = float(r.get("confluence_score", 0.0))
-                if rr < min_rr or score < min_score:
+                raw_score = float(r.get("confluence_score", 50.0))
+                direction_str = str(r.get("direction", "LONG")).upper()
+                dir_score = raw_score if direction_str == "LONG" else (100.0 - raw_score)
+                if rr < min_rr or dir_score < min_score:
                     continue
 
                 # Unique setup key to avoid spamming the same setup
