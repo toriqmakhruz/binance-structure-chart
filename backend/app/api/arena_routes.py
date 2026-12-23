@@ -13,8 +13,8 @@ class ArenaBotConfigUpdate(BaseModel):
     watchlist: Optional[List[str]] = None
     risk_per_trade_pct: Optional[float] = Field(None, ge=0.2, le=25.0)
     leverage: Optional[int] = Field(None, ge=1, le=50)
-    max_concurrent_positions: Optional[int] = Field(None, ge=1, le=6)
-    min_rr: Optional[float] = Field(None, ge=1.0, le=6.0)
+    max_concurrent_positions: Optional[int] = Field(None, ge=1, le=8)
+    min_rr: Optional[float] = Field(None, ge=1.0, le=10.0)
     daily_loss_limit_pct: Optional[float] = Field(None, ge=1.0, le=50.0)
     cooldown_minutes: Optional[int] = Field(None, ge=1, le=120)
     order_type: Optional[str] = Field(None, pattern="^(MARKET|LIMIT)$")

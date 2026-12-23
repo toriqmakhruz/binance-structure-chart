@@ -11,6 +11,7 @@ class WallPersistenceTracker:
     def __init__(self):
         # Key: f"{symbol}_{market}_{side}_{bucket_price}" -> record
         self._records: Dict[str, Dict[str, Any]] = {}
+        self._last_eval_ts: Dict[str, float] = {}
         self._last_prune: float = time.time()
 
     def _bucket_price(self, price: float) -> str:
@@ -58,6 +59,8 @@ class WallPersistenceTracker:
         sym = symbol.upper().strip()
         mkt = market.lower().strip()
         sd = side.upper().strip()
+        eval_key = f"{sym}_{mkt}_{sd}"
+        prev_eval = self._last_eval_ts.get(eval_key, 0.0)
 
         enriched: List[Dict[str, Any]] = []
         for w in walls:
@@ -86,9 +89,8 @@ class WallPersistenceTracker:
                 }
                 self._records[b_key] = rec
             else:
-                gap = now - rec["last_seen"]
-                # If wall vanished for > 18s and came back, or size suddenly dropped > 55% then came back
-                if gap > 18.0:
+                # True spoof: wall was ABSENT on the previous snapshot and reappeared, OR size flashed down >55%
+                if prev_eval > 0 and rec["last_seen"] < (prev_eval - 1.0):
                     rec["flash_count"] += 1
                     rec["first_seen"] = now  # reset continuous age
                 elif rec["max_usd"] > 0 and usd < rec["max_usd"] * 0.45 and rec["seen_count"] >= 2:
@@ -118,6 +120,7 @@ class WallPersistenceTracker:
                 "wall_badge": badge
             })
 
+        self._last_eval_ts[eval_key] = now
         return enriched
 
 

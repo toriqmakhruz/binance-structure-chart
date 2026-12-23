@@ -902,6 +902,8 @@ export interface ArenaPosition {
   risk_pct: number
   step_label: string
   be_moved: boolean
+  trailing_enabled?: boolean
+  trailing_active?: boolean
   reason: string
   unrealized_pnl: number
   roe_pct: number
@@ -957,11 +959,23 @@ export interface ArenaBotKPI {
   max_drawdown_pct: number
 }
 
+export type ArenaAccent =
+  | 'amber'
+  | 'cyan'
+  | 'rose'
+  | 'emerald'
+  | 'violet'
+  | 'indigo'
+  | 'teal'
+  | 'sky'
+  | 'orange'
+  | 'lime'
+
 export interface ArenaBotDetail {
   id: string
   name: string
   badge: string
-  accent: 'amber' | 'cyan' | 'rose' | 'emerald'
+  accent: ArenaAccent
   description: string
   strategy_type: string
   config: ArenaBotConfig
@@ -998,7 +1012,7 @@ export interface ArenaLeaderboardRow {
   id: string
   name: string
   badge: string
-  accent: 'amber' | 'cyan' | 'rose' | 'emerald'
+  accent: ArenaAccent
   is_main_bot: boolean
   enabled: boolean
   timeframe: string

@@ -5,6 +5,12 @@ import {
   Snowflake,
   Dices,
   Shield,
+  Magnet,
+  Waves,
+  Layers,
+  Grid3x3,
+  Flame,
+  GitCompareArrows,
   ArrowLeft,
   RefreshCw,
   Power,
@@ -22,6 +28,7 @@ import {
   ArenaOverviewResponse,
   ArenaBotDetail,
   ArenaBotConfig,
+  ArenaAccent,
   fetchArenaOverview,
   updateArenaBotConfig,
   scanArenaBotNow,
@@ -39,9 +46,27 @@ interface BotArenaWorkspaceProps {
   onOpenMainBot: () => void
 }
 
-type ArenaTabId = 'leaderboard' | 'turbo_scalp' | 'snowball' | 'martingale'
+type ArenaTabId = string
 
-const ACCENT_MAP = {
+const ARENA_BOT_ORDER = [
+  'turbo_scalp',
+  'snowball',
+  'martingale',
+  'sweep_sniper',
+  'whale_contrarian',
+  'wall_bounce',
+  'grid_harvester',
+  'vol_squeeze',
+  'pair_catchup'
+] as const
+
+const ACCENT_MAP: Record<ArenaAccent, {
+  badge: string
+  border: string
+  glow: string
+  tabActive: string
+  icon: React.ComponentType<{ className?: string }>
+}> = {
   emerald: {
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
     border: 'border-emerald-500/35',
@@ -69,6 +94,48 @@ const ACCENT_MAP = {
     glow: 'from-rose-500/10 to-transparent',
     tabActive: 'bg-rose-500/15 text-rose-300 border-rose-500/50',
     icon: Dices
+  },
+  violet: {
+    badge: 'bg-violet-500/15 text-violet-300 border-violet-500/40',
+    border: 'border-violet-500/35',
+    glow: 'from-violet-500/10 to-transparent',
+    tabActive: 'bg-violet-500/15 text-violet-300 border-violet-500/50',
+    icon: Magnet
+  },
+  indigo: {
+    badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40',
+    border: 'border-indigo-500/35',
+    glow: 'from-indigo-500/10 to-transparent',
+    tabActive: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/50',
+    icon: Waves
+  },
+  teal: {
+    badge: 'bg-teal-500/15 text-teal-300 border-teal-500/40',
+    border: 'border-teal-500/35',
+    glow: 'from-teal-500/10 to-transparent',
+    tabActive: 'bg-teal-500/15 text-teal-300 border-teal-500/50',
+    icon: Layers
+  },
+  sky: {
+    badge: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
+    border: 'border-sky-500/35',
+    glow: 'from-sky-500/10 to-transparent',
+    tabActive: 'bg-sky-500/15 text-sky-300 border-sky-500/50',
+    icon: Grid3x3
+  },
+  orange: {
+    badge: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+    border: 'border-orange-500/35',
+    glow: 'from-orange-500/10 to-transparent',
+    tabActive: 'bg-orange-500/15 text-orange-300 border-orange-500/50',
+    icon: Flame
+  },
+  lime: {
+    badge: 'bg-lime-500/15 text-lime-300 border-lime-500/40',
+    border: 'border-lime-500/35',
+    glow: 'from-lime-500/10 to-transparent',
+    tabActive: 'bg-lime-500/15 text-lime-300 border-lime-500/50',
+    icon: GitCompareArrows
   }
 }
 
@@ -238,11 +305,12 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
   const renderLeaderboard = () => {
     const rows = data?.leaderboard || []
+    const top4 = rows.slice(0, 4)
     return (
       <div className="space-y-4">
-        {/* Top Summary Banner */}
+        {/* Top 4 Leaders Banner */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-          {rows.map((r) => {
+          {top4.map((r) => {
             const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
             const Icon = theme.icon
             const roiPos = r.roi_pct >= 0
@@ -650,11 +718,20 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                               {p.side} {p.leverage}x
                             </span>
                             <span className="text-[10px] font-mono text-slate-400">{p.step_label}</span>
-                            {p.be_moved && (
+                            {p.status === 'NEW' && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                                📌 LIMIT PENDING
+                              </span>
+                            )}
+                            {p.trailing_active ? (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                                📈 TRAILING
+                              </span>
+                            ) : p.be_moved ? (
                               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40">
                                 SL+ BE
                               </span>
-                            )}
+                            ) : null}
                           </div>
                           <div className={`font-mono text-xs font-black ${posPnl ? 'text-emerald-400' : 'text-rose-400'}`}>
                             {posPnl ? '+' : ''}${p.unrealized_pnl.toFixed(2)} ({p.roe_pct >= 0 ? '+' : ''}{p.roe_pct.toFixed(1)}%)
@@ -892,7 +969,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                   />
                 </label>
 
-                {bot.strategy_type !== 'turbo_momentum' && (
+                {(bot.strategy_type === 'snowball_anti_martingale' || bot.strategy_type === 'martingale_recovery') && (
                   <>
                     <label className="space-y-1">
                       <span className="text-[11px] text-slate-400">Pengali Lot (Multiplier)</span>
@@ -1006,7 +1083,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Scalping Arena — Uji Performa 4 Bot Independen
+                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 10)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1049,12 +1126,12 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard (4 Bot)</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 10})</span>
         </button>
 
-        {(['turbo_scalp', 'snowball', 'martingale'] as const).map((id) => {
+        {ARENA_BOT_ORDER.map((id) => {
           const b = data?.bots?.[id]
-          const theme = ACCENT_MAP[b?.accent || 'amber']
+          const theme = ACCENT_MAP[b?.accent || 'amber'] || ACCENT_MAP.amber
           const Icon = theme.icon
           const active = activeTab === id
           return (
@@ -1062,15 +1139,15 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap cursor-pointer transition-all ${
+              className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer transition-all ${
                 active ? theme.tabActive : 'bg-[#151b28] text-slate-400 border-slate-800 hover:text-white'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
-              <span>{b ? b.name : id}</span>
+              <span>{b ? b.badge : id}</span>
               {b && (
                 <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                  className={`text-[10px] font-mono px-1 py-0.5 rounded ${
                     b.kpi.roi_pct >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
                   }`}
                 >
@@ -1085,10 +1162,10 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
         <button
           type="button"
           onClick={onOpenMainBot}
-          className="ml-auto flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/35 whitespace-nowrap cursor-pointer"
+          className="ml-auto flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/35 whitespace-nowrap cursor-pointer"
         >
           <Shield className="w-3.5 h-3.5" />
-          <span>Dashboard Bot Utama (15m)</span>
+          <span>Bot Utama 15m</span>
         </button>
       </div>
 

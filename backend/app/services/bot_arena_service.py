@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .binance_service import binance_service
 from .auto_bot_service import auto_bot_service
+from .market_xray_service import market_xray_service
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -19,7 +20,7 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "Turbo Momentum Scalper",
         "badge": "TURBO 3m",
         "accent": "amber",
-        "description": "Entry cepat saat lonjakan Volume Spike (>1.6x) + Candle Delta Dominance + Breakout mikro di TF 3m.",
+        "description": "Entry cepat saat lonjakan Volume Spike (>1.55x) + Candle Delta Dominance + Breakout mikro di TF 3m.",
         "strategy_type": "turbo_momentum",
         "default_config": {
             "enabled": True,
@@ -86,6 +87,150 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "max_steps": 4,
         },
     },
+    "sweep_sniper": {
+        "id": "sweep_sniper",
+        "name": "Stop-Hunt Liquidity Sniper",
+        "badge": "SWEEP 5m",
+        "accent": "violet",
+        "description": "Kebalikan breakout: menunggu harga menyapu Swing High/Low (makan SL ritel), lalu entry balik arah saat wick & Delta menolak.",
+        "strategy_type": "liquidity_sweep",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["SOLUSDT", "DOGEUSDT", "SUIUSDT", "ETHUSDT", "BTCUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 15,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 15,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 0.9,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "whale_contrarian": {
+        "id": "whale_contrarian",
+        "name": "Whale Contrarian & Squeeze",
+        "badge": "WHALE 15m",
+        "accent": "indigo",
+        "description": "Membaca jebakan posisi trader Futures: Whale vs Retail Ratio + Spot/Futures CVD + OI Regime untuk memburu Liquidation Flush / Squeeze.",
+        "strategy_type": "whale_contrarian",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 10,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 30,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.0,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "wall_bounce": {
+        "id": "wall_bounce",
+        "name": "Persistent Wall Bounce",
+        "badge": "WALL LIMIT",
+        "accent": "teal",
+        "description": "Memasang order LIMIT Maker (fee 0.02% irit!) tepat di depan Tembok Bid/Ask Paus ASLI (anti-spoof) dengan SL tipis di belakang tembok.",
+        "strategy_type": "wall_bounce_limit",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.4,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 20,
+            "order_type": "LIMIT",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.0,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "grid_harvester": {
+        "id": "grid_harvester",
+        "name": "Grid Sideways Harvester",
+        "badge": "GRID 5m",
+        "accent": "sky",
+        "description": "Jagoan market datar (ADX < 26): panen bolak-balik beli di 30% bawah & jual di 30% atas kotak range, lengkap dengan Breakout Cut-Loss.",
+        "strategy_type": "grid_harvester",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["SOLUSDT", "DOGEUSDT", "SUIUSDT", "ETHUSDT", "BTCUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 10,
+            "max_concurrent_positions": 4,
+            "min_rr": 1.4,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 10,
+            "order_type": "MARKET",
+            "auto_be_enabled": False,
+            "auto_be_r_trigger": 1.0,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "vol_squeeze": {
+        "id": "vol_squeeze",
+        "name": "Volatility Squeeze Runner",
+        "badge": "SQUEEZE 15m",
+        "accent": "orange",
+        "description": "Menunggu kompresi sempit Bollinger-inside-Keltner, lalu masuk saat meledak disertai Dynamic Trailing Stop untuk menunggangi tren 1:3–1:5+.",
+        "strategy_type": "volatility_squeeze_trailing",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 4.5,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 30,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.0,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "pair_catchup": {
+        "id": "pair_catchup",
+        "name": "BTC vs Altcoin Catch-Up",
+        "badge": "PAIR 15m",
+        "accent": "lime",
+        "description": "Gaya Hedge Fund Statistical Arbitrage: hitung Z-Score rasio ALT/BTC — masuk ke Altcoin yang tertinggal saat BTC sudah bergerak duluan.",
+        "strategy_type": "pair_btc_catchup",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.0,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 0.85,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
 }
 
 
@@ -149,6 +294,40 @@ def _bollinger(closes: List[float], period: int = 20, mult: float = 2.0) -> Tupl
     return mean + mult * std, mean, mean - mult * std
 
 
+def _adx(highs: List[float], lows: List[float], closes: List[float], period: int = 14) -> float:
+    if len(closes) < period * 2 + 2:
+        return 25.0
+    trs, plus_dms, minus_dms = [], [], []
+    for i in range(1, len(closes)):
+        up_move = highs[i] - highs[i - 1]
+        down_move = lows[i - 1] - lows[i]
+        plus_dm = up_move if (up_move > down_move and up_move > 0) else 0.0
+        minus_dm = down_move if (down_move > up_move and down_move > 0) else 0.0
+        tr = max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        trs.append(tr)
+        plus_dms.append(plus_dm)
+        minus_dms.append(minus_dm)
+    if len(trs) < period * 2:
+        return 25.0
+    sm_tr = sum(trs[:period])
+    sm_p = sum(plus_dms[:period])
+    sm_m = sum(minus_dms[:period])
+    dxs = []
+    for i in range(period, len(trs)):
+        sm_tr = sm_tr - (sm_tr / period) + trs[i]
+        sm_p = sm_p - (sm_p / period) + plus_dms[i]
+        sm_m = sm_m - (sm_m / period) + minus_dms[i]
+        if sm_tr <= 1e-12:
+            continue
+        pdi = 100.0 * (sm_p / sm_tr)
+        mdi = 100.0 * (sm_m / sm_tr)
+        denom = pdi + mdi
+        dxs.append(100.0 * abs(pdi - mdi) / denom if denom > 1e-12 else 0.0)
+    if not dxs:
+        return 25.0
+    return sum(dxs[-period:]) / min(period, len(dxs))
+
+
 def _round_price(price: float) -> float:
     if price >= 1000:
         return round(price, 2)
@@ -171,20 +350,20 @@ def _round_qty(qty: float, price: float) -> float:
 
 class BotArenaService:
     """
-    Isolated Multi-Bot Scalping Arena Engine:
-    - Runs 3 distinct short-TF bots (Turbo 3m, Snowball 5m, Martingale 5m) concurrently in paper mode
-    - Each bot owns its own virtual $500 wallet, positions, journal, KPIs, and settings
-    - Shares lightweight Binance ticker & kline fetches across bots to stay gentle on 1 vCPU VPS
+    Isolated Multi-Bot Arena Engine (9 Arena Bots + 1 Main Bot = 10-Bot Leaderboard):
+    - Every Arena bot owns its own virtual $500 wallet, positions, journal, KPIs, and settings
+    - Shares lightweight Binance ticker, kline, and Market X-Ray caches across all bots to stay gentle on 1 vCPU VPS
     """
 
     def __init__(self) -> None:
         self._storage_dir = Path("data")
         self._state_path = self._storage_dir / "bot_arena_state.json"
         self.bots: Dict[str, Dict[str, Any]] = {}
-        self._cooldowns: Dict[str, Dict[str, float]] = {}  # bot_id -> {symbol: until_ts}
-        self._last_candle_acted: Dict[str, Dict[str, int]] = {}  # bot_id -> {symbol: candle_time}
+        self._cooldowns: Dict[str, Dict[str, float]] = {}
+        self._last_candle_acted: Dict[str, Dict[str, int]] = {}
         self._price_cache: Dict[str, float] = {}
         self._price_cache_ts: float = 0.0
+        self._xray_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._is_running: bool = False
         self._task: Optional[asyncio.Task] = None
         self._last_monitor_ts: float = 0.0
@@ -249,7 +428,6 @@ class BotArenaService:
             if bot_id in saved_bots and isinstance(saved_bots[bot_id], dict):
                 base = self._create_default_bot_state(bot_id)
                 sb = saved_bots[bot_id]
-                # Merge config defaults + saved overrides
                 cfg = dict(tpl["default_config"])
                 if isinstance(sb.get("config"), dict):
                     cfg.update(sb["config"])
@@ -314,6 +492,22 @@ class BotArenaService:
             logger.debug(f"Arena ticker fetch error: {e}")
         return self._price_cache
 
+    async def _get_shared_xray(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """Shared X-Ray cache (60s TTL) for Whale Contrarian & Wall Bounce to keep VPS 1 vCPU light."""
+        sym = symbol.upper().strip()
+        now = time.time()
+        cached = self._xray_cache.get(sym)
+        if cached and (now - cached[0]) < 60.0:
+            return cached[1]
+        try:
+            xray = await market_xray_service.get_market_xray(sym, "futures")
+            if isinstance(xray, dict):
+                self._xray_cache[sym] = (now, xray)
+                return xray
+        except Exception as e:
+            logger.debug(f"Arena X-Ray fetch failed for {sym}: {e}")
+        return cached[1] if cached else None
+
     def _compute_bot_equity(self, bot: Dict[str, Any], prices: Dict[str, float]) -> Tuple[float, float, float]:
         free = float(bot.get("wallet_usdt", 0.0))
         locked = 0.0
@@ -373,6 +567,12 @@ class BotArenaService:
                 return True
         return False
 
+    def _cancel_pending_limit(self, bot: Dict[str, Any], pos: Dict[str, Any], reason: str) -> None:
+        margin = float(pos.get("margin", 0.0))
+        bot["wallet_usdt"] = round(float(bot["wallet_usdt"]) + margin, 2)
+        bot["positions"] = [p for p in bot["positions"] if p["id"] != pos["id"]]
+        self._add_log(bot["id"], "INFO", f"🧹 LIMIT {pos['side']} {pos['symbol']} dibatalkan ({reason}). Margin ${margin:.2f} dikembalikan.", pos["symbol"])
+
     def _close_position(
         self,
         bot: Dict[str, Any],
@@ -393,7 +593,6 @@ class BotArenaService:
         net_pnl = round(gross_pnl - fee, 2)
         roe_pct = round((net_pnl / margin) * 100.0, 2) if margin > 0 else 0.0
 
-        # Refund margin + net PnL (clamp wallet at 0)
         bot["wallet_usdt"] = round(max(0.0, float(bot["wallet_usdt"]) + margin + net_pnl), 2)
         bot["daily_stats"]["realized_pnl"] = round(float(bot["daily_stats"].get("realized_pnl", 0.0)) + net_pnl, 2)
 
@@ -417,7 +616,7 @@ class BotArenaService:
             "outcome": outcome,
             "close_reason": reason,
             "be_moved": bool(pos.get("be_moved", False)),
-            "step_label": pos.get("step_label", "Step 1"),
+            "step_label": pos.get("step_label", "Fixed"),
             "opened_at": pos.get("opened_at"),
             "opened_at_str": pos.get("opened_at_str"),
             "closed_at": int(time.time()),
@@ -426,7 +625,6 @@ class BotArenaService:
         bot["journal"].insert(0, record)
         bot["journal"] = bot["journal"][:250]
 
-        # Update strategy state (Snowball streak / Martingale step)
         st = bot["strategy_state"]
         cfg = bot["config"]
         stype = bot["strategy_type"]
@@ -503,7 +701,7 @@ class BotArenaService:
                 self._add_log(
                     bot["id"],
                     "SUCCESS",
-                    f"⚡ {reason} {pos['symbol']} {pos['side']} (+${net_pnl:.2f} | ROE {roe_pct:+.1f}%).",
+                    f"✅ {reason} {pos['symbol']} {pos['side']} (+${net_pnl:.2f} | ROE {roe_pct:+.1f}%).",
                     pos["symbol"],
                 )
             else:
@@ -511,16 +709,15 @@ class BotArenaService:
                 self._add_log(
                     bot["id"],
                     "WARN",
-                    f"⚡ {reason} {pos['symbol']} {pos['side']} (${net_pnl:+.2f} | ROE {roe_pct:+.1f}%).",
+                    f"⚠️ {reason} {pos['symbol']} {pos['side']} (${net_pnl:+.2f} | ROE {roe_pct:+.1f}%).",
                     pos["symbol"],
                 )
 
-        # Remove position from active list
         bot["positions"] = [p for p in bot["positions"] if p["id"] != pos["id"]]
         return net_pnl
 
     async def monitor_positions(self) -> int:
-        """Check all open Arena positions for TP, SL, Liquidation, and Auto-BE+."""
+        """Check all open Arena positions for LIMIT fills/expiry, TP, SL, Liquidation, Auto-BE+, and Dynamic Trailing Stop."""
         has_open = any(bool(b.get("positions")) for b in self.bots.values())
         if not has_open:
             return 0
@@ -529,6 +726,7 @@ class BotArenaService:
         if not prices:
             return 0
 
+        now = time.time()
         closed_total = 0
         changed = False
 
@@ -547,16 +745,21 @@ class BotArenaService:
                 margin = float(pos["margin"])
                 is_long = pos["side"] == "LONG"
 
-                # 1. Check pending LIMIT fills
+                # 1. Pending LIMIT order fill or expiry (45m TTL / ran past TP)
                 if pos.get("status") == "NEW":
+                    age_s = now - float(pos.get("opened_at", now))
                     if (is_long and cur_p <= ep) or (not is_long and cur_p >= ep):
                         pos["status"] = "FILLED"
-                        pos["opened_at"] = int(time.time())
+                        pos["opened_at"] = int(now)
+                        pos["opened_at_str"] = time.strftime("%Y-%m-%d %H:%M")
                         changed = True
-                        self._add_log(bot_id, "INFO", f"✅ LIMIT {pos['side']} {sym} terisi @ ${ep}.", sym)
+                        self._add_log(bot_id, "SUCCESS", f"🧱 LIMIT {pos['side']} {sym} TERISI di tembok ${ep} (Maker fee 0.02%)!", sym)
+                    elif age_s >= 2700 or (is_long and cur_p >= tp) or (not is_long and cur_p <= tp):
+                        self._cancel_pending_limit(bot, pos, "kadaluarsa 45m / harga sudah lari")
+                        changed = True
                     continue
 
-                # 2. Check realistic liquidation (-95% margin)
+                # 2. Realistic liquidation check (-95% margin)
                 unreal = ((cur_p - ep) if is_long else (ep - cur_p)) * qty
                 if margin > 0 and unreal <= -0.95 * margin:
                     self._close_position(bot, pos, cur_p, "Liquidated")
@@ -564,7 +767,7 @@ class BotArenaService:
                     changed = True
                     continue
 
-                # 3. Check TP / SL triggers
+                # 3. TP / SL triggers
                 if is_long:
                     if cur_p >= tp:
                         self._close_position(bot, pos, tp, "Take Profit Hit")
@@ -572,7 +775,7 @@ class BotArenaService:
                         changed = True
                         continue
                     if cur_p <= sl:
-                        reason = "Breakeven SL+ Hit" if pos.get("be_moved") else "Stop Loss Hit"
+                        reason = "Trailing Stop Hit" if pos.get("trailing_active") else ("Breakeven SL+ Hit" if pos.get("be_moved") else "Stop Loss Hit")
                         self._close_position(bot, pos, sl, reason)
                         closed_total += 1
                         changed = True
@@ -584,29 +787,49 @@ class BotArenaService:
                         changed = True
                         continue
                     if cur_p >= sl:
-                        reason = "Breakeven SL+ Hit" if pos.get("be_moved") else "Stop Loss Hit"
+                        reason = "Trailing Stop Hit" if pos.get("trailing_active") else ("Breakeven SL+ Hit" if pos.get("be_moved") else "Stop Loss Hit")
                         self._close_position(bot, pos, sl, reason)
                         closed_total += 1
                         changed = True
                         continue
 
-                # 4. Auto-Breakeven SL+ (+0.16% net-positive after fees)
-                if cfg.get("auto_be_enabled") and not pos.get("be_moved"):
-                    init_risk_dist = float(pos.get("init_sl_dist", abs(ep - sl)))
-                    r_trigger = float(cfg.get("auto_be_r_trigger", 0.8))
-                    if init_risk_dist > 0:
-                        prog = (cur_p - ep) if is_long else (ep - cur_p)
-                        if prog >= init_risk_dist * r_trigger:
-                            be_p = _round_price(ep * 1.0016 if is_long else ep * 0.9984)
-                            pos["stop_loss"] = be_p
-                            pos["be_moved"] = True
-                            changed = True
-                            self._add_log(
-                                bot_id,
-                                "SUCCESS",
-                                f"🛡️ Auto-BE SL+ {sym} digeser aman ke ${be_p} (profit >= {r_trigger:.2f}R).",
-                                sym,
-                            )
+                # 4. Auto-Breakeven SL+ (+0.16% net positive after fees)
+                init_risk_dist = float(pos.get("init_sl_dist", abs(ep - sl)))
+                prog = (cur_p - ep) if is_long else (ep - cur_p)
+
+                if cfg.get("auto_be_enabled") and not pos.get("be_moved") and init_risk_dist > 0:
+                    r_trigger = float(cfg.get("auto_be_r_trigger", 0.85))
+                    if prog >= init_risk_dist * r_trigger:
+                        be_p = _round_price(ep * 1.0016 if is_long else ep * 0.9984)
+                        pos["stop_loss"] = be_p
+                        pos["be_moved"] = True
+                        changed = True
+                        self._add_log(
+                            bot_id,
+                            "SUCCESS",
+                            f"🛡️ Auto-BE SL+ {sym} digeser aman ke ${be_p} (profit >= {r_trigger:.2f}R).",
+                            sym,
+                        )
+
+                # 5. Dynamic Trailing Stop Runner (Volatility Squeeze Runner)
+                if pos.get("trailing_enabled") and init_risk_dist > 0 and prog >= init_risk_dist * 1.4:
+                    trail_dist = init_risk_dist * 1.2
+                    cand_sl = _round_price((cur_p - trail_dist) if is_long else (cur_p + trail_dist))
+                    improved = (
+                        (is_long and cand_sl > float(pos["stop_loss"]) * 1.0015)
+                        or (not is_long and cand_sl < float(pos["stop_loss"]) * 0.9985)
+                    )
+                    if improved:
+                        pos["stop_loss"] = cand_sl
+                        pos["be_moved"] = True
+                        pos["trailing_active"] = True
+                        changed = True
+                        self._add_log(
+                            bot_id,
+                            "INFO",
+                            f"📈 Trailing Stop {sym} naik mengunci profit di ${cand_sl} (progress +{prog/init_risk_dist:.1f}R).",
+                            sym,
+                        )
 
             equity, _, _ = self._compute_bot_equity(bot, prices)
             self._update_drawdown(bot, equity)
@@ -622,17 +845,22 @@ class BotArenaService:
         symbol: str,
         candles: List[Any],
         live_price: float,
+        btc_candles: Optional[List[Any]] = None,
+        xray: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Lightweight, zero-bloat short-TF strategy evaluators using OHLCV + Taker Buy Volume."""
+        """Dispatch signal evaluation across all 9 distinct trading models."""
         if len(candles) < 35 or live_price <= 0:
             return None
 
-        # Use closed candles up to c[-2] to prevent intra-candle repainting!
         closed = candles[:-1] if not getattr(candles[-1], "is_closed", False) else candles
         if len(closed) < 30:
             return None
 
         c_last = closed[-1]
+        c_time = int(getattr(c_last, "time", 0))
+        if self._last_candle_acted.get(bot_id, {}).get(symbol) == c_time:
+            return None
+
         closes = [float(c.close) for c in closed]
         highs = [float(c.high) for c in closed]
         lows = [float(c.low) for c in closed]
@@ -663,14 +891,19 @@ class BotArenaService:
         min_rr = float(cfg.get("min_rr", 1.6))
         order_type = str(cfg.get("order_type", "MARKET")).upper()
         rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+
         direction: Optional[str] = None
         reason = ""
-        min_sl_pct = 0.0070  # >= 0.70% SL floor so 0.10% fee stays <= 14% of risk!
+        entry_target = live_price
+        sl_dist = max(1.5 * atr14, live_price * 0.0070)
+        trailing_enabled = False
 
+        # -----------------------------------------------------
+        # MODEL 1: Turbo Momentum Scalper (3m)
+        # -----------------------------------------------------
         if stype == "turbo_momentum":
             prev5_high = max(highs[-6:-1])
             prev5_low = min(lows[-6:-1])
-            min_sl_pct = 0.0068
             if (
                 ema9[-1] > ema21[-1]
                 and is_bull
@@ -691,10 +924,12 @@ class BotArenaService:
             ):
                 direction = "SHORT"
                 reason = f"Vol {vol_ratio:.1f}x + SellDom {(1-buy_dom)*100:.0f}% + Breakdown"
-            sl_dist = max(1.45 * atr14, live_price * min_sl_pct)
+            sl_dist = max(1.45 * atr14, live_price * 0.0068)
 
+        # -----------------------------------------------------
+        # MODEL 2: Snowball Anti-Martingale (5m)
+        # -----------------------------------------------------
         elif stype == "snowball_anti_martingale":
-            min_sl_pct = 0.0075
             if (
                 ema9[-1] > ema21[-1] > ema50[-1]
                 and 52.0 <= rsi14 <= 72.0
@@ -715,11 +950,13 @@ class BotArenaService:
             ):
                 direction = "SHORT"
                 reason = f"Trend EMA9<21<50 + RSI {rsi14:.0f} + Vol {vol_ratio:.1f}x"
-            sl_dist = max(1.6 * atr14, live_price * min_sl_pct)
+            sl_dist = max(1.6 * atr14, live_price * 0.0075)
 
+        # -----------------------------------------------------
+        # MODEL 3: Martingale Recovery Scalper (5m)
+        # -----------------------------------------------------
         elif stype == "martingale_recovery":
-            bb_up, bb_mid, bb_lo = _bollinger(closes, 20, 2.0)
-            min_sl_pct = 0.0070
+            bb_up, _, bb_lo = _bollinger(closes, 20, 2.0)
             bull_reject = (lows[-1] <= bb_lo or rsi14 <= 33.0) and (
                 is_bull or (lower_wick / rng) >= 0.42 or buy_dom >= 0.54
             )
@@ -732,34 +969,215 @@ class BotArenaService:
             elif bear_reject:
                 direction = "SHORT"
                 reason = f"Overbought Reject (RSI {rsi14:.0f}, BB Upper)"
-            sl_dist = max(1.5 * atr14, live_price * min_sl_pct)
+            sl_dist = max(1.5 * atr14, live_price * 0.0070)
+
+        # -----------------------------------------------------
+        # MODEL 4: Stop-Hunt / Liquidity Sweep Sniper (5m)
+        # -----------------------------------------------------
+        elif stype == "liquidity_sweep":
+            prev20_high = max(highs[-21:-1])
+            prev20_low = min(lows[-21:-1])
+            # Bear Trap: swept below 20-bar low then reclaimed inside with strong lower wick
+            if (
+                lows[-1] < prev20_low
+                and closes[-1] > prev20_low
+                and (lower_wick / rng) >= 0.35
+                and (is_bull or buy_dom >= 0.52)
+            ):
+                direction = "LONG"
+                reason = f"Sell-Side Sweep di bawah ${prev20_low:.4g} + Reclaim (Wick {(lower_wick/rng)*100:.0f}%)"
+                sl_dist = max((live_price - lows[-1]) + 0.35 * atr14, live_price * 0.0068)
+            # Bull Trap: swept above 20-bar high then slammed back inside with strong upper wick
+            elif (
+                highs[-1] > prev20_high
+                and closes[-1] < prev20_high
+                and (upper_wick / rng) >= 0.35
+                and (is_bear or buy_dom <= 0.48)
+            ):
+                direction = "SHORT"
+                reason = f"Buy-Side Sweep di atas ${prev20_high:.4g} + Reject (Wick {(upper_wick/rng)*100:.0f}%)"
+                sl_dist = max((highs[-1] - live_price) + 0.35 * atr14, live_price * 0.0068)
+
+        # -----------------------------------------------------
+        # MODEL 5: Whale Contrarian & Funding Squeeze (15m)
+        # -----------------------------------------------------
+        elif stype == "whale_contrarian":
+            if not xray:
+                return None
+            tel = xray.get("telemetry") or {}
+            cvd_reg = str((xray.get("spot_vs_futures") or {}).get("regime", "NEUTRAL"))
+            oi_reg = str((xray.get("oi_regime") or {}).get("regime", "NEUTRAL"))
+            intent = str(tel.get("intent", "NEUTRAL"))
+            retail_long = float(tel.get("retail_long_pct", 50.0) or 50.0)
+            whale_bias = float(tel.get("whale_bias_pct", 50.0) or 50.0)
+
+            short_squeeze_setup = (
+                intent == "HUNTING_SHORT_SL"
+                or oi_reg == "SHORT_COVERING_SQUEEZE"
+                or (retail_long <= 45.0 and whale_bias >= 56.0)
+                or (cvd_reg == "SPOT_ABSORPTION_BULLISH" and rsi14 <= 48.0)
+            )
+            long_flush_setup = (
+                intent == "HUNTING_LONG_SL"
+                or oi_reg == "LONG_LIQUIDATION_FLUSH"
+                or (retail_long >= 62.0 and whale_bias <= 46.0)
+                or (cvd_reg == "SPOT_DISTRIBUTION_BEARISH" and rsi14 >= 52.0)
+            )
+            if short_squeeze_setup and not long_flush_setup and (is_bull or buy_dom >= 0.51):
+                direction = "LONG"
+                reason = f"Squeeze Signal ({intent} | RetailL {retail_long:.0f}% vs Whale {whale_bias:.0f}% | {cvd_reg})"
+            elif long_flush_setup and not short_squeeze_setup and (is_bear or buy_dom <= 0.49):
+                direction = "SHORT"
+                reason = f"Flush Signal ({intent} | RetailL {retail_long:.0f}% vs Whale {whale_bias:.0f}% | {cvd_reg})"
+            sl_dist = max(1.8 * atr14, live_price * 0.0090)
+
+        # -----------------------------------------------------
+        # MODEL 6: Persistent Wall Bounce (LIMIT Maker)
+        # -----------------------------------------------------
+        elif stype == "wall_bounce_limit":
+            if not xray:
+                return None
+            fortress = xray.get("whale_fortress") or {}
+            bid_walls = fortress.get("bid_walls") or []
+            ask_walls = fortress.get("ask_walls") or []
+            min_usd = 150000.0 if symbol in ("BTCUSDT", "ETHUSDT") else 60000.0
+
+            # Pick best non-SPOOF bid wall (prefer PERSISTENT) 0.15%..1.25% below live price
+            valid_bids = [
+                w for w in bid_walls
+                if w.get("wall_status") != "SPOOF"
+                and float(w.get("usd_value", 0)) >= min_usd
+                and 0.0015 <= ((live_price - float(w.get("price", 0))) / live_price) <= 0.0125
+            ]
+            valid_bids.sort(key=lambda w: (1 if w.get("wall_status") == "PERSISTENT" else 0, float(w.get("usd_value", 0))), reverse=True)
+
+            valid_asks = [
+                w for w in ask_walls
+                if w.get("wall_status") != "SPOOF"
+                and float(w.get("usd_value", 0)) >= min_usd
+                and 0.0015 <= ((float(w.get("price", 0)) - live_price) / live_price) <= 0.0125
+            ]
+            valid_asks.sort(key=lambda w: (1 if w.get("wall_status") == "PERSISTENT" else 0, float(w.get("usd_value", 0))), reverse=True)
+
+            best_bid = valid_bids[0] if valid_bids else None
+            best_ask = valid_asks[0] if valid_asks else None
+
+            if best_bid and (not best_ask or float(best_bid["usd_value"]) >= float(best_ask["usd_value"])):
+                wp = float(best_bid["price"])
+                direction = "LONG"
+                entry_target = _round_price(wp * 1.0005)
+                sl_dist = max(entry_target * 0.0072, 1.3 * atr14)
+                reason = f"Bid Wall ${wp} (${float(best_bid['usd_value'])/1000:.0f}k • {best_bid.get('wall_badge', 'WALL')})"
+            elif best_ask:
+                wp = float(best_ask["price"])
+                direction = "SHORT"
+                entry_target = _round_price(wp * 0.9995)
+                sl_dist = max(entry_target * 0.0072, 1.3 * atr14)
+                reason = f"Ask Wall ${wp} (${float(best_ask['usd_value'])/1000:.0f}k • {best_ask.get('wall_badge', 'WALL')})"
+
+        # -----------------------------------------------------
+        # MODEL 7: Grid / Sideways Harvester (5m)
+        # -----------------------------------------------------
+        elif stype == "grid_harvester":
+            adx14 = _adx(highs, lows, closes, 14)
+            if adx14 >= 26.5:
+                return None  # Only harvest sideways / range-bound markets!
+            win = min(48, len(highs))
+            box_hi = max(highs[-win:])
+            box_lo = min(lows[-win:])
+            box_w = box_hi - box_lo
+            if box_lo <= 0 or (box_w / box_lo) < 0.016:
+                return None  # Range too narrow to beat fees
+            pos_in_box = (live_price - box_lo) / max(1e-9, box_w)
+            if pos_in_box <= 0.30 and (is_bull or buy_dom >= 0.51):
+                direction = "LONG"
+                sl_dist = max((live_price - box_lo) + 0.45 * atr14, live_price * 0.0070)
+                reason = f"Grid Bawah {pos_in_box*100:.0f}% (ADX {adx14:.0f} Sideways, Box {(box_w/box_lo)*100:.1f}%)"
+            elif pos_in_box >= 0.70 and (is_bear or buy_dom <= 0.49):
+                direction = "SHORT"
+                sl_dist = max((box_hi - live_price) + 0.45 * atr14, live_price * 0.0070)
+                reason = f"Grid Atas {pos_in_box*100:.0f}% (ADX {adx14:.0f} Sideways, Box {(box_w/box_lo)*100:.1f}%)"
+
+        # -----------------------------------------------------
+        # MODEL 8: Volatility Squeeze + Trailing Runner (15m)
+        # -----------------------------------------------------
+        elif stype == "volatility_squeeze_trailing":
+            if len(closes) < 30:
+                return None
+            # Check Bollinger-inside-Keltner squeeze on recent 2..5 bars before breakout
+            squeezed_bars = 0
+            for offset in range(2, 6):
+                sub_c = closes[:-offset] if offset > 0 else closes
+                sub_h = highs[:-offset] if offset > 0 else highs
+                sub_l = lows[:-offset] if offset > 0 else lows
+                if len(sub_c) < 22:
+                    continue
+                bb_u, bb_m, bb_d = _bollinger(sub_c, 20, 2.0)
+                sub_atr = _atr(sub_h, sub_l, sub_c, 14)
+                kc_u = bb_m + 1.5 * sub_atr
+                kc_d = bb_m - 1.5 * sub_atr
+                if bb_u <= kc_u and bb_d >= kc_d:
+                    squeezed_bars += 1
+            bb_u_now, bb_m_now, bb_d_now = _bollinger(closes, 20, 2.0)
+            if squeezed_bars >= 2 and vol_ratio >= 1.30:
+                if closes[-1] > bb_u_now and is_bull and buy_dom >= 0.54:
+                    direction = "LONG"
+                    reason = f"BB-KC Squeeze Fire UP ({squeezed_bars} bar kompresi, Vol {vol_ratio:.1f}x)"
+                elif closes[-1] < bb_d_now and is_bear and buy_dom <= 0.46:
+                    direction = "SHORT"
+                    reason = f"BB-KC Squeeze Fire DOWN ({squeezed_bars} bar kompresi, Vol {vol_ratio:.1f}x)"
+            sl_dist = max(1.6 * atr14, live_price * 0.0085)
+            trailing_enabled = True
+
+        # -----------------------------------------------------
+        # MODEL 9: BTC vs Altcoin Catch-Up (Relative Strength Z-Score)
+        # -----------------------------------------------------
+        elif stype == "pair_btc_catchup":
+            if symbol == "BTCUSDT" or not btc_candles or len(btc_candles) < 28:
+                return None
+            btc_closed = btc_candles[:-1] if not getattr(btc_candles[-1], "is_closed", False) else btc_candles
+            if len(btc_closed) < 25:
+                return None
+            n = min(24, len(closes), len(btc_closed))
+            alt_tail = closes[-n:]
+            btc_tail = [float(c.close) for c in btc_closed[-n:]]
+            ratios = [a / max(1e-9, b) for a, b in zip(alt_tail, btc_tail)]
+            mean_r = sum(ratios[:-1]) / max(1, len(ratios) - 1)
+            std_r = math.sqrt(sum((r - mean_r) ** 2 for r in ratios[:-1]) / max(1, len(ratios) - 1))
+            if std_r <= 1e-12:
+                return None
+            zscore = (ratios[-1] - mean_r) / std_r
+            btc_ret6 = ((btc_tail[-1] - btc_tail[-7]) / max(1e-9, btc_tail[-7])) * 100.0
+
+            if btc_ret6 >= 0.40 and zscore <= -1.55 and (is_bull or buy_dom >= 0.51):
+                direction = "LONG"
+                reason = f"Alt Lagging BTC +{btc_ret6:.2f}% (Z-Score {zscore:.2f} -> Catch-Up LONG)"
+            elif btc_ret6 <= -0.40 and zscore >= 1.55 and (is_bear or buy_dom <= 0.49):
+                direction = "SHORT"
+                reason = f"Alt Overextended vs BTC {btc_ret6:.2f}% (Z-Score +{zscore:.2f} -> Catch-Down SHORT)"
+            sl_dist = max(1.6 * atr14, live_price * 0.0080)
+
         else:
             return None
 
         if not direction:
             return None
 
-        # Ensure candle hasn't already been traded by this bot
-        c_time = int(getattr(c_last, "time", 0))
-        if self._last_candle_acted.get(bot_id, {}).get(symbol) == c_time:
-            return None
-
-        # Compute Fee-Adjusted TP distance so Net R:R after fees >= min_rr
-        fee_unit = live_price * rt_fee_rate
+        fee_unit = entry_target * rt_fee_rate
         net_sl_dist = sl_dist + fee_unit
         tp_dist = (net_sl_dist * min_rr) + fee_unit
 
         if direction == "LONG":
-            sl_price = _round_price(live_price - sl_dist)
-            tp_price = _round_price(live_price + tp_dist)
+            sl_price = _round_price(entry_target - sl_dist)
+            tp_price = _round_price(entry_target + tp_dist)
         else:
-            sl_price = _round_price(live_price + sl_dist)
-            tp_price = _round_price(live_price - tp_dist)
+            sl_price = _round_price(entry_target + sl_dist)
+            tp_price = _round_price(entry_target - tp_dist)
 
         return {
             "symbol": symbol,
             "direction": direction,
-            "entry_price": live_price,
+            "entry_price": entry_target,
             "stop_loss": sl_price,
             "take_profit": tp_price,
             "sl_dist": sl_dist,
@@ -767,6 +1185,7 @@ class BotArenaService:
             "net_rr": round(min_rr, 2),
             "candle_time": c_time,
             "reason": reason,
+            "trailing_enabled": trailing_enabled,
         }
 
     def _compute_effective_risk_pct(self, bot: Dict[str, Any]) -> Tuple[float, str]:
@@ -777,15 +1196,32 @@ class BotArenaService:
         max_steps = int(cfg.get("max_steps", 1))
         cur_step = max(1, min(int(st.get("current_step", 1)), max(1, max_steps)))
 
-        if bot["strategy_type"] == "snowball_anti_martingale":
+        stype = bot["strategy_type"]
+        if stype == "snowball_anti_martingale":
             eff = min(25.0, base_risk * (mult ** (cur_step - 1)))
             return round(eff, 2), f"Snowball {cur_step}/{max_steps}"
-        if bot["strategy_type"] == "martingale_recovery":
+        if stype == "martingale_recovery":
             eff = min(20.0, base_risk * (mult ** (cur_step - 1)))
             return round(eff, 2), f"Martingale {cur_step}/{max_steps}"
+        if stype == "volatility_squeeze_trailing":
+            return round(base_risk, 2), "Trailing Runner"
+        if stype == "wall_bounce_limit":
+            return round(base_risk, 2), "LIMIT Maker"
+        if stype == "grid_harvester":
+            return round(base_risk, 2), "Grid Range"
+        if stype == "whale_contrarian":
+            return round(base_risk, 2), "Derivatives"
+        if stype == "liquidity_sweep":
+            return round(base_risk, 2), "Stop-Hunt"
+        if stype == "pair_btc_catchup":
+            return round(base_risk, 2), "Z-Score Pair"
         return round(base_risk, 2), "Turbo Fixed"
 
-    async def scan_bot(self, bot_id: str, shared_klines: Optional[Dict[Tuple[str, str], List[Any]]] = None) -> int:
+    async def scan_bot(
+        self,
+        bot_id: str,
+        shared_klines: Optional[Dict[Tuple[str, str], List[Any]]] = None,
+    ) -> int:
         bot = self.bots.get(bot_id)
         if not bot or not bot["config"].get("enabled"):
             return 0
@@ -796,6 +1232,7 @@ class BotArenaService:
             return 0
 
         cfg = bot["config"]
+        stype = bot["strategy_type"]
         max_pos = int(cfg.get("max_concurrent_positions", 1))
         if len(bot["positions"]) >= max_pos:
             return 0
@@ -805,6 +1242,22 @@ class BotArenaService:
         open_syms = {p["symbol"] for p in bot["positions"]}
         now = time.time()
         acted = 0
+
+        # Pre-fetch BTC reference candles once for Pair Catch-Up bot
+        btc_candles = None
+        if stype == "pair_btc_catchup":
+            btc_key = ("BTCUSDT", tf)
+            if shared_klines is not None and btc_key in shared_klines:
+                btc_candles = shared_klines[btc_key]
+            else:
+                try:
+                    btc_candles, _ = await binance_service.get_klines(symbol="BTCUSDT", interval=tf, limit=70, market="futures")
+                    if shared_klines is not None:
+                        shared_klines[btc_key] = btc_candles
+                except Exception:
+                    btc_candles = None
+
+        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit")
 
         for sym in watchlist:
             if len(bot["positions"]) >= max_pos:
@@ -832,7 +1285,8 @@ class BotArenaService:
                     logger.debug(f"Arena kline fetch failed for {sym} {tf}: {e}")
                     continue
 
-            sig = self._evaluate_signal(bot_id, bot, sym, candles, live_p)
+            xray = await self._get_shared_xray(sym) if needs_xray else None
+            sig = self._evaluate_signal(bot_id, bot, sym, candles, live_p, btc_candles=btc_candles, xray=xray)
             if not sig:
                 continue
 
@@ -846,11 +1300,20 @@ class BotArenaService:
             leverage = max(1, int(cfg.get("leverage", 15)))
             is_long = sig["direction"] == "LONG"
 
-            # Realistic MARKET fill slippage (+0.015%)
-            exec_p = _round_price(live_p * (1.00015 if is_long else 0.99985)) if order_type == "MARKET" else _round_price(live_p)
-            qty = risk_usd / net_sl_dist
+            sig_entry = float(sig["entry_price"])
+            is_pending_limit = (
+                order_type == "LIMIT"
+                and ((is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005))
+            )
 
-            # Cap notional to safe available margin (leave 15% buffer)
+            if is_pending_limit:
+                exec_p = _round_price(sig_entry)
+                pos_status = "NEW"
+            else:
+                exec_p = _round_price(live_p * (1.00015 if is_long else 0.99985))
+                pos_status = "FILLED"
+
+            qty = risk_usd / net_sl_dist
             free_cash = float(bot["wallet_usdt"])
             max_notional = min(equity * leverage * 0.65, free_cash * leverage * 0.88)
             if qty * exec_p > max_notional:
@@ -874,7 +1337,7 @@ class BotArenaService:
                 "side": sig["direction"],
                 "timeframe": tf,
                 "order_type": order_type,
-                "status": "FILLED",
+                "status": pos_status,
                 "entry_price": exec_p,
                 "stop_loss": sig["stop_loss"],
                 "take_profit": sig["take_profit"],
@@ -885,6 +1348,8 @@ class BotArenaService:
                 "risk_pct": eff_risk_pct,
                 "step_label": step_label,
                 "be_moved": False,
+                "trailing_enabled": bool(sig.get("trailing_enabled", False)),
+                "trailing_active": False,
                 "reason": sig["reason"],
                 "opened_at": int(time.time()),
                 "opened_at_str": time.strftime("%Y-%m-%d %H:%M"),
@@ -895,10 +1360,11 @@ class BotArenaService:
             self._last_candle_acted.setdefault(bot_id, {})[sym] = int(sig["candle_time"])
             acted += 1
 
+            verb = "📌 Pasang LIMIT" if pos_status == "NEW" else "🚀 Eksekusi"
             self._add_log(
                 bot_id,
                 "SUCCESS",
-                f"🚀 [{step_label}] {sig['direction']} {qty} {sym} @ ${exec_p} (Risk {eff_risk_pct}% | SL ${sig['stop_loss']} | TP ${sig['take_profit']}) — {sig['reason']}",
+                f"{verb} [{step_label}] {sig['direction']} {qty} {sym} @ ${exec_p} (Risk {eff_risk_pct}% | SL ${sig['stop_loss']} | TP ${sig['take_profit']}) — {sig['reason']}",
                 sym,
             )
 
@@ -952,21 +1418,25 @@ class BotArenaService:
             qty = float(p.get("qty", 0.0))
             margin = float(p.get("margin", 0.0))
             mp = prices.get(p["symbol"], ep)
-            diff = (mp - ep) if p["side"] == "LONG" else (ep - mp)
-            unpnl = round(diff * qty, 2)
-            roe = round((unpnl / margin) * 100.0, 2) if margin > 0 else 0.0
+            if p.get("status") == "FILLED":
+                diff = (mp - ep) if p["side"] == "LONG" else (ep - mp)
+                unpnl = round(diff * qty, 2)
+                roe = round((unpnl / margin) * 100.0, 2) if margin > 0 else 0.0
+            else:
+                unpnl = 0.0
+                roe = 0.0
             out.append({**p, "mark_price": mp, "unrealized_pnl": unpnl, "roe_pct": roe})
         return out
 
     async def get_overview(self) -> Dict[str, Any]:
-        """Return full Arena state + Head-to-Head Leaderboard including Main Bot (Pro-Shield 15m)."""
+        """Return full Arena state + 10-Bot Head-to-Head Leaderboard including Main Bot (Pro-Shield 15m)."""
         await self.monitor_positions()
         prices = await self._get_live_prices()
 
         bots_payload: Dict[str, Any] = {}
         leaderboard: List[Dict[str, Any]] = []
 
-        # 1. Include Main Bot (Pro-Shield 15m) from auto_bot_service for direct comparison
+        # 1. Include Main Bot (Pro-Shield 15m)
         try:
             main_status = await auto_bot_service.get_status_with_positions()
             main_journal = await auto_bot_service.get_bot_journal()
@@ -1000,7 +1470,7 @@ class BotArenaService:
         except Exception as e:
             logger.debug(f"Failed adding main bot to leaderboard: {e}")
 
-        # 2. Add the 3 Arena Bots
+        # 2. Add all 9 Arena Bots
         for bot_id, bot in self.bots.items():
             equity, locked, unpnl = self._compute_bot_equity(bot, prices)
             self._update_drawdown(bot, equity)
@@ -1052,7 +1522,6 @@ class BotArenaService:
                 }
             )
 
-        # Rank leaderboard by ROI % descending, then Net PnL
         leaderboard.sort(key=lambda x: (x["roi_pct"], x["net_pnl"], x["win_rate_pct"]), reverse=True)
         for idx, row in enumerate(leaderboard):
             row["rank"] = idx + 1
@@ -1116,6 +1585,10 @@ class BotArenaService:
         pos = next((p for p in bot["positions"] if p["id"] == position_id), None)
         if not pos:
             return {"success": False, "message": "Posisi tidak ditemukan."}
+        if pos.get("status") == "NEW":
+            self._cancel_pending_limit(bot, pos, "dibatalkan manual")
+            self._save_state()
+            return {"success": True, "realized_pnl": 0.0, "message": f"Order LIMIT {pos['symbol']} dibatalkan."}
         prices = await self._get_live_prices(force=True)
         close_p = prices.get(pos["symbol"], float(pos["entry_price"]))
         pnl = self._close_position(bot, pos, close_p, "Manual Close")
@@ -1129,27 +1602,30 @@ class BotArenaService:
         prices = await self._get_live_prices(force=True)
         count = 0
         for pos in list(bot["positions"]):
-            close_p = prices.get(pos["symbol"], float(pos["entry_price"]))
-            self._close_position(bot, pos, close_p, "Close All")
+            if pos.get("status") == "NEW":
+                self._cancel_pending_limit(bot, pos, "close-all")
+            else:
+                close_p = prices.get(pos["symbol"], float(pos["entry_price"]))
+                self._close_position(bot, pos, close_p, "Close All")
             count += 1
         self._save_state()
-        return {"success": True, "closed": count, "message": f"{count} posisi aktif ditutup."}
+        return {"success": True, "closed": count, "message": f"{count} posisi/order aktif ditutup."}
 
     async def start_background_arena(self) -> None:
         self._is_running = True
-        logger.info("Multi-Bot Scalping Arena background loop started.")
+        logger.info("Multi-Bot Arena (9 bots) background loop started.")
         await asyncio.sleep(16.0)
 
         while self._is_running:
             try:
                 now = time.time()
-                # Every 10s: monitor TP/SL/BE+ across all Arena bots with 1 shared ticker request
+                # Every 10s: monitor TP/SL/BE+/Trailing/LIMIT fills across all 9 bots with 1 shared ticker call
                 if now - self._last_monitor_ts >= 10.0:
                     self._last_monitor_ts = now
                     await self.monitor_positions()
 
-                # Every 35s: scan enabled Arena bots with shared kline cache
-                if now - self._last_scan_ts >= 35.0:
+                # Every 45s: scan enabled Arena bots with shared kline + X-Ray caches
+                if now - self._last_scan_ts >= 45.0:
                     self._last_scan_ts = now
                     if any(b["config"].get("enabled") for b in self.bots.values()):
                         await self.scan_all_bots()
