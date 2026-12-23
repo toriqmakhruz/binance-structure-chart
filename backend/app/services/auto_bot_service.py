@@ -345,7 +345,8 @@ class AutoBotService:
                     continue
 
                 is_long = side == "LONG"
-                be_price = entry_p * 1.001 if is_long else entry_p * 0.999
+                # +0.16% buffer guarantees net positive PnL after 0.10% round-trip taker fees (fixes -$0.02 BE loss)
+                be_price = entry_p * 1.0016 if is_long else entry_p * 0.9984
                 already_safe = (
                     (is_long and cur_sl is not None and float(cur_sl) >= be_price * 0.9995)
                     or (not is_long and cur_sl is not None and float(cur_sl) <= be_price * 1.0005)
@@ -354,7 +355,7 @@ class AutoBotService:
                 if already_safe or be_key in self._be_moved_keys:
                     continue
 
-                prec = 2 if be_price >= 100 else (3 if be_price >= 1 else 5)
+                prec = 2 if be_price >= 100 else (4 if be_price >= 1 else 5)
                 clean_be = round(be_price, prec)
                 res = await trade_service.set_position_brackets(
                     symbol=sym,
@@ -687,31 +688,54 @@ class AutoBotService:
             if setup_key in self._seen_setup_ids:
                 continue
 
-            # Anti-Chase & Live R:R Validation (prevents entering late and prevents 3x-4x oversized SL loss!)
+            # Anti-Chase, Tight-SL Fee Guard & Fee-Adjusted Net R:R Validation
             order_type = str(self.config.get("order_type", "MARKET")).upper()
+            rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007  # 0.10% taker+taker or 0.07% maker+taker
+
             if order_type == "MARKET":
-                live_sl_dist = (live_p - sl) if direction == "LONG" else (sl - live_p)
-                live_tp_dist = (tp - live_p) if direction == "LONG" else (live_p - tp)
-                if live_sl_dist <= 0 or live_tp_dist <= 0:
-                    continue
-                actual_rr = live_tp_dist / live_sl_dist
-                if actual_rr < min_rr:
-                    self._seen_setup_ids[setup_key] = now
-                    self.add_log(
-                        "WARN",
-                        f"⏭️ {sym} {direction} dilewati (Anti-Chase): Harga live ${live_p} sudah lari, Live R:R tinggal 1:{actual_rr:.2f} (< 1:{min_rr:.1f}).",
-                        sym,
-                    )
-                    continue
                 effective_entry = live_p
-                effective_sl_dist = live_sl_dist
-                r["risk_reward_ratio"] = round(actual_rr, 2)
-                rr = round(actual_rr, 2)
+                effective_sl_dist = (live_p - sl) if direction == "LONG" else (sl - live_p)
+                effective_tp_dist = (tp - live_p) if direction == "LONG" else (live_p - tp)
             else:
                 effective_entry = entry_p
-                effective_sl_dist = abs(entry_p - sl)
-                if effective_sl_dist <= 0:
-                    continue
+                effective_sl_dist = (entry_p - sl) if direction == "LONG" else (sl - entry_p)
+                effective_tp_dist = (tp - entry_p) if direction == "LONG" else (entry_p - tp)
+
+            if effective_sl_dist <= 0 or effective_tp_dist <= 0:
+                continue
+
+            fee_per_unit = effective_entry * rt_fee_rate
+            fee_to_risk_ratio = fee_per_unit / effective_sl_dist
+            sl_pct = (effective_sl_dist / effective_entry) * 100.0
+
+            # Guard 1: Reject overly tight SL where round-trip fees consume > 12% of risk budget
+            if fee_to_risk_ratio > 0.12:
+                self._seen_setup_ids[setup_key] = now
+                self.add_log(
+                    "WARN",
+                    f"⏭️ {sym} {direction} dilewati (SL terlalu sempit): jarak SL {sl_pct:.2f}%, fee makan {fee_to_risk_ratio*100:.1f}% risiko (> 12%).",
+                    sym,
+                )
+                continue
+
+            # Guard 2: Enforce Net R:R AFTER round-trip fees >= min_rr (prevents late MARKET chasing & fee drag)
+            net_sl_dist = effective_sl_dist + fee_per_unit
+            net_tp_dist = effective_tp_dist - fee_per_unit
+            if net_tp_dist <= 0:
+                continue
+            net_rr = net_tp_dist / net_sl_dist
+            if net_rr < min_rr:
+                self._seen_setup_ids[setup_key] = now
+                label = "Anti-Chase Live Net R:R" if order_type == "MARKET" else "Net R:R setelah Fee"
+                self.add_log(
+                    "WARN",
+                    f"⏭️ {sym} {direction} dilewati ({label}): harga ${effective_entry}, Net R:R tinggal 1:{net_rr:.2f} (< 1:{min_rr:.1f}).",
+                    sym,
+                )
+                continue
+
+            r["risk_reward_ratio"] = round(net_rr, 2)
+            rr = round(net_rr, 2)
 
             btc_ok, btc_reason = await self._check_btc_anchor_allows(sym, direction, market)
             if not btc_ok:
@@ -725,11 +749,11 @@ class AutoBotService:
                 self.add_log("WARN", f"⛔ {sym} {direction} ditahan: {of_reason}", sym)
                 continue
 
-            # Exact Position Sizing from Risk % using effective_sl_dist (so 1% risk = exactly ~1% loss at SL!)
-            if effective_sl_dist <= 0 or equity <= 0:
+            # Fee-Adjusted Position Sizing: total loss at SL (price distance + round-trip fees) == risk_pct
+            if net_sl_dist <= 0 or equity <= 0:
                 continue
             risk_usd = equity * (risk_pct / 100.0)
-            qty = risk_usd / effective_sl_dist
+            qty = risk_usd / net_sl_dist
             # Cap notional per trade to safe margin ceiling
             leverage = int(self.config.get("leverage", 10))
             max_notional = equity * leverage * 0.45
@@ -854,6 +878,24 @@ class AutoBotService:
         self.bot_journal = []
         self._save_state()
         return {"success": True, "message": "Jurnal Auto-Bot berhasil dibersihkan."}
+
+    def reset_daily_baseline(self, balance_usdt: float) -> None:
+        """Sync daily circuit-breaker baseline when paper wallet is reset so drawdown isn't falsely tripped."""
+        clean_bal = round(float(balance_usdt), 2)
+        self.daily_stats = {
+            "date": time.strftime("%Y-%m-%d"),
+            "start_equity": clean_bal,
+            "realized_pnl": 0.0,
+            "trades_executed": 0,
+            "circuit_breaker_tripped": False,
+            "circuit_breaker_reason": "",
+        }
+        self._cooldowns.clear()
+        self._seen_setup_ids.clear()
+        self._pending_approvals.clear()
+        self._be_moved_keys.clear()
+        self._save_state()
+        self.add_log("INFO", f"🔄 Saldo & baseline harian bot direset ke ${clean_bal:,.2f} USDT.")
 
     async def start_background_bot(self) -> None:
         self._is_running = True

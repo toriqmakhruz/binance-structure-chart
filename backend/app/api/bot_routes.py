@@ -72,7 +72,9 @@ async def trigger_kill_switch() -> Dict[str, Any]:
 
 @bot_router.post("/paper-reset")
 async def reset_paper_wallet(req: PaperResetRequest) -> Dict[str, Any]:
-    return trade_service.reset_paper_wallet(req.balance_usdt)
+    res = trade_service.reset_paper_wallet(req.balance_usdt)
+    auto_bot_service.reset_daily_baseline(req.balance_usdt)
+    return res
 
 
 @bot_router.get("/journal")
