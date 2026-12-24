@@ -979,6 +979,9 @@ export type ArenaAccent =
   | 'purple'
   | 'blue'
   | 'pink'
+  | 'sr_green'
+  | 'sr_mint'
+  | 'sr_gold'
 
 export interface ArenaBotDetail {
   id: string

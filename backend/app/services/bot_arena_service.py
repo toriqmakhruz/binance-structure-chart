@@ -14,6 +14,7 @@ from ..config import settings
 from .binance_service import binance_service
 from .auto_bot_service import auto_bot_service
 from .market_xray_service import market_xray_service
+from ..analysis.sr_zone_engine import evaluate_sr_signal
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -382,6 +383,87 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_r_trigger": 1.35,
             "partial_tp_enabled": True,
             "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # 3 INSTITUTIONAL SUPPORT & RESISTANCE BOTS (1 GABUNGAN + 2 TERPISAH)
+    # ==========================================================
+    "sr_master": {
+        "id": "sr_master",
+        "name": "S/R Master (Bounce + Flip)",
+        "badge": "SR MASTER",
+        "accent": "sr_green",
+        "description": "Mesin S/R Gabungan (1h+15m): memetakan Zona S/R Skor >=65 + Anti-Pisau Jatuh, menguasai Pantulan Zona Segar & S/R Flip (Break-Retest) + Partial TP 50%.",
+        "strategy_type": "sr_master_combined",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.85,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "sr_bounce": {
+        "id": "sr_bounce",
+        "name": "S/R Zone Bounce Only",
+        "badge": "SR BOUNCE",
+        "accent": "sr_mint",
+        "description": "Khusus Pantulan Zona S/R Segar (1h+15m, sentuhan <= 3x): filter Anti-Pisau Jatuh + Wick/Engulfing + Delta berbalik + SL Anti-Wick di luar zona.",
+        "strategy_type": "sr_zone_bounce",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.85,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "sr_flip": {
+        "id": "sr_flip",
+        "name": "S/R Flip Retest Only",
+        "badge": "SR FLIP",
+        "accent": "sr_gold",
+        "description": "Khusus Breakout -> Retest (Resistance jadi Support & sebaliknya) di zona 1h+15m: tidak FOMO breakout, hanya masuk saat pullback retest mengonfirmasi.",
+        "strategy_type": "sr_flip_retest",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.85,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
             "multiplier": 1.0,
             "max_steps": 1,
         },
@@ -1630,6 +1712,22 @@ class BotArenaService:
                 reason = f"Negative Funding Squeeze ({fr_pct:+.3f}% | Basis {basis_pct:+.2f}%) -> Long Carry"
             sl_dist = max(1.8 * atr14, live_price * 0.0090)
 
+        # -----------------------------------------------------
+        # MODEL 15-17: Institutional S/R Engines (Master / Bounce / Flip)
+        # -----------------------------------------------------
+        elif stype in ("sr_master_combined", "sr_zone_bounce", "sr_flip_retest"):
+            sr_mode = "both" if stype == "sr_master_combined" else ("bounce" if stype == "sr_zone_bounce" else "flip")
+            return evaluate_sr_signal(
+                mode=sr_mode,
+                symbol=symbol,
+                htf_candles=htf_candles or [],
+                ltf_candles=candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+                xray=xray,
+            )
+
         else:
             return None
 
@@ -1689,6 +1787,9 @@ class BotArenaService:
             "adaptive_regime_switcher": "Adaptive ADX",
             "ensemble_committee": "Vote 4/5 AI",
             "extreme_funding_harvester": "Funding Carry",
+            "sr_master_combined": "S/R Bounce+Flip",
+            "sr_zone_bounce": "S/R Fresh Bounce",
+            "sr_flip_retest": "S/R Break-Retest",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -1723,7 +1824,7 @@ class BotArenaService:
             if shared_klines is not None and ck in shared_klines:
                 return shared_klines[ck]
             try:
-                c, _ = await binance_service.get_klines(symbol=s, interval=interval, limit=70, market="futures")
+                c, _ = await binance_service.get_klines(symbol=s, interval=interval, limit=120, market="futures")
                 if shared_klines is not None:
                     shared_klines[ck] = c
                 return c
@@ -1732,8 +1833,8 @@ class BotArenaService:
                 return None
 
         btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee") else None
-        needs_htf_1h = stype in ("mtf_pullback_sniper", "ensemble_committee")
-        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee")
+        needs_htf_1h = stype in ("mtf_pullback_sniper", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest")
+        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest")
         funding_map = await self._get_funding_batch() if stype == "extreme_funding_harvester" else {}
 
         for sym in watchlist:

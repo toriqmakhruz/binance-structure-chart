@@ -16,6 +16,9 @@ import {
   Shuffle,
   Brain,
   Coins,
+  Landmark,
+  ShieldCheck,
+  Repeat2,
   ArrowLeft,
   RefreshCw,
   Power,
@@ -67,7 +70,10 @@ const ARENA_BOT_ORDER = [
   'session_killzone',
   'regime_switcher',
   'ensemble_committee',
-  'funding_harvester'
+  'funding_harvester',
+  'sr_master',
+  'sr_bounce',
+  'sr_flip'
 ] as const
 
 const ACCENT_MAP: Record<ArenaAccent, {
@@ -181,6 +187,27 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-pink-500/10 to-transparent',
     tabActive: 'bg-pink-500/15 text-pink-300 border-pink-500/50',
     icon: Coins
+  },
+  sr_green: {
+    badge: 'bg-green-500/15 text-green-300 border-green-500/40',
+    border: 'border-green-500/35',
+    glow: 'from-green-500/10 to-transparent',
+    tabActive: 'bg-green-500/15 text-green-300 border-green-500/50',
+    icon: Landmark
+  },
+  sr_mint: {
+    badge: 'bg-emerald-400/15 text-emerald-200 border-emerald-400/40',
+    border: 'border-emerald-400/35',
+    glow: 'from-emerald-400/10 to-transparent',
+    tabActive: 'bg-emerald-400/15 text-emerald-200 border-emerald-400/50',
+    icon: ShieldCheck
+  },
+  sr_gold: {
+    badge: 'bg-amber-400/15 text-amber-200 border-amber-400/40',
+    border: 'border-amber-400/35',
+    glow: 'from-amber-400/10 to-transparent',
+    tabActive: 'bg-amber-400/15 text-amber-200 border-amber-400/50',
+    icon: Repeat2
   }
 }
 
@@ -1144,7 +1171,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 15)} Bot Independen
+                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 18)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1187,7 +1214,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 15})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 18})</span>
         </button>
 
         {ARENA_BOT_ORDER.map((id) => {
