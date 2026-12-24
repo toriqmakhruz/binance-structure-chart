@@ -11,6 +11,11 @@ import {
   Grid3x3,
   Flame,
   GitCompareArrows,
+  Target,
+  Clock,
+  Shuffle,
+  Brain,
+  Coins,
   ArrowLeft,
   RefreshCw,
   Power,
@@ -57,7 +62,12 @@ const ARENA_BOT_ORDER = [
   'wall_bounce',
   'grid_harvester',
   'vol_squeeze',
-  'pair_catchup'
+  'pair_catchup',
+  'mtf_pullback',
+  'session_killzone',
+  'regime_switcher',
+  'ensemble_committee',
+  'funding_harvester'
 ] as const
 
 const ACCENT_MAP: Record<ArenaAccent, {
@@ -136,6 +146,41 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-lime-500/10 to-transparent',
     tabActive: 'bg-lime-500/15 text-lime-300 border-lime-500/50',
     icon: GitCompareArrows
+  },
+  fuchsia: {
+    badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/40',
+    border: 'border-fuchsia-500/35',
+    glow: 'from-fuchsia-500/10 to-transparent',
+    tabActive: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/50',
+    icon: Target
+  },
+  yellow: {
+    badge: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/40',
+    border: 'border-yellow-500/35',
+    glow: 'from-yellow-500/10 to-transparent',
+    tabActive: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/50',
+    icon: Clock
+  },
+  purple: {
+    badge: 'bg-purple-500/15 text-purple-300 border-purple-500/40',
+    border: 'border-purple-500/35',
+    glow: 'from-purple-500/10 to-transparent',
+    tabActive: 'bg-purple-500/15 text-purple-300 border-purple-500/50',
+    icon: Shuffle
+  },
+  blue: {
+    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/40',
+    border: 'border-blue-500/35',
+    glow: 'from-blue-500/10 to-transparent',
+    tabActive: 'bg-blue-500/15 text-blue-300 border-blue-500/50',
+    icon: Brain
+  },
+  pink: {
+    badge: 'bg-pink-500/15 text-pink-300 border-pink-500/40',
+    border: 'border-pink-500/35',
+    glow: 'from-pink-500/10 to-transparent',
+    tabActive: 'bg-pink-500/15 text-pink-300 border-pink-500/50',
+    icon: Coins
   }
 }
 
@@ -723,6 +768,11 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                                 📌 LIMIT PENDING
                               </span>
                             )}
+                            {p.partial_tp_done && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                                💰 PARTIAL 50% (+${(p.partial_realized_pnl || 0).toFixed(2)})
+                              </span>
+                            )}
                             {p.trailing_active ? (
                               <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 border border-orange-500/40">
                                 📈 TRAILING
@@ -1011,22 +1061,33 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                 />
               </label>
 
-              <div className="flex items-center justify-between pt-2">
-                <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.auto_be_enabled}
-                    onChange={(e) => setForm({ ...form, auto_be_enabled: e.target.checked })}
-                    className="rounded border-slate-600"
-                  />
-                  <span>Aktifkan Auto-Breakeven SL+ (+0.16% setelah profit {form.auto_be_r_trigger}R)</span>
-                </label>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                <div className="space-y-1.5">
+                  <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.partial_tp_enabled)}
+                      onChange={(e) => setForm({ ...form, partial_tp_enabled: e.target.checked })}
+                      className="rounded border-slate-600"
+                    />
+                    <span>Partial TP 50% di +{form.partial_tp_r ?? 1.2}R (amankan setengah profit lalu SL+ BE)</span>
+                  </label>
+                  <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.auto_be_enabled}
+                      onChange={(e) => setForm({ ...form, auto_be_enabled: e.target.checked })}
+                      className="rounded border-slate-600"
+                    />
+                    <span>Auto-Breakeven SL+ (+0.16% setelah profit {form.auto_be_r_trigger}R)</span>
+                  </label>
+                </div>
 
                 <button
                   type="button"
                   onClick={() => handleSaveConfig(bot.id)}
                   disabled={busy}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   Simpan Pengaturan
                 </button>
@@ -1083,7 +1144,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 10)} Bot Independen
+                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 15)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1126,7 +1187,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 10})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 15})</span>
         </button>
 
         {ARENA_BOT_ORDER.map((id) => {

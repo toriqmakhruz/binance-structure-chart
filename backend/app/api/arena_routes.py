@@ -19,7 +19,9 @@ class ArenaBotConfigUpdate(BaseModel):
     cooldown_minutes: Optional[int] = Field(None, ge=1, le=120)
     order_type: Optional[str] = Field(None, pattern="^(MARKET|LIMIT)$")
     auto_be_enabled: Optional[bool] = None
-    auto_be_r_trigger: Optional[float] = Field(None, ge=0.3, le=3.0)
+    auto_be_r_trigger: Optional[float] = Field(None, ge=0.3, le=3.5)
+    partial_tp_enabled: Optional[bool] = None
+    partial_tp_r: Optional[float] = Field(None, ge=0.6, le=3.0)
     multiplier: Optional[float] = Field(None, ge=1.0, le=3.0)
     max_steps: Optional[int] = Field(None, ge=1, le=6)
 

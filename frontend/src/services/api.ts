@@ -881,6 +881,8 @@ export interface ArenaBotConfig {
   order_type: 'MARKET' | 'LIMIT'
   auto_be_enabled: boolean
   auto_be_r_trigger: number
+  partial_tp_enabled?: boolean
+  partial_tp_r?: number
   multiplier: number
   max_steps: number
 }
@@ -902,6 +904,8 @@ export interface ArenaPosition {
   risk_pct: number
   step_label: string
   be_moved: boolean
+  partial_tp_done?: boolean
+  partial_realized_pnl?: number
   trailing_enabled?: boolean
   trailing_active?: boolean
   reason: string
@@ -970,6 +974,11 @@ export type ArenaAccent =
   | 'sky'
   | 'orange'
   | 'lime'
+  | 'fuchsia'
+  | 'yellow'
+  | 'purple'
+  | 'blue'
+  | 'pink'
 
 export interface ArenaBotDetail {
   id: string
