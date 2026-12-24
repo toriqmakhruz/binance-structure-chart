@@ -982,6 +982,10 @@ export type ArenaAccent =
   | 'sr_green'
   | 'sr_mint'
   | 'sr_gold'
+  | 'rsi_blue'
+  | 'rsi_violet'
+  | 'rsi_cyan'
+  | 'rsi_amber'
 
 export interface ArenaBotDetail {
   id: string

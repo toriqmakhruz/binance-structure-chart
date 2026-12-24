@@ -19,6 +19,10 @@ import {
   Landmark,
   ShieldCheck,
   Repeat2,
+  Gauge,
+  Split,
+  Compass,
+  Sparkles,
   ArrowLeft,
   RefreshCw,
   Power,
@@ -73,7 +77,11 @@ const ARENA_BOT_ORDER = [
   'funding_harvester',
   'sr_master',
   'sr_bounce',
-  'sr_flip'
+  'sr_flip',
+  'rsi_master',
+  'rsi_divergence',
+  'rsi_range_shift',
+  'rsi_failure_swing'
 ] as const
 
 const ACCENT_MAP: Record<ArenaAccent, {
@@ -208,6 +216,34 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-amber-400/10 to-transparent',
     tabActive: 'bg-amber-400/15 text-amber-200 border-amber-400/50',
     icon: Repeat2
+  },
+  rsi_blue: {
+    badge: 'bg-blue-400/15 text-blue-200 border-blue-400/40',
+    border: 'border-blue-400/35',
+    glow: 'from-blue-400/10 to-transparent',
+    tabActive: 'bg-blue-400/15 text-blue-200 border-blue-400/50',
+    icon: Gauge
+  },
+  rsi_violet: {
+    badge: 'bg-violet-400/15 text-violet-200 border-violet-400/40',
+    border: 'border-violet-400/35',
+    glow: 'from-violet-400/10 to-transparent',
+    tabActive: 'bg-violet-400/15 text-violet-200 border-violet-400/50',
+    icon: Split
+  },
+  rsi_cyan: {
+    badge: 'bg-cyan-400/15 text-cyan-200 border-cyan-400/40',
+    border: 'border-cyan-400/35',
+    glow: 'from-cyan-400/10 to-transparent',
+    tabActive: 'bg-cyan-400/15 text-cyan-200 border-cyan-400/50',
+    icon: Compass
+  },
+  rsi_amber: {
+    badge: 'bg-yellow-400/15 text-yellow-200 border-yellow-400/40',
+    border: 'border-yellow-400/35',
+    glow: 'from-yellow-400/10 to-transparent',
+    tabActive: 'bg-yellow-400/15 text-yellow-200 border-yellow-400/50',
+    icon: Sparkles
   }
 }
 
@@ -1171,7 +1207,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 18)} Bot Independen
+                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 22)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1214,7 +1250,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 18})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 22})</span>
         </button>
 
         {ARENA_BOT_ORDER.map((id) => {

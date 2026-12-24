@@ -15,6 +15,7 @@ from .binance_service import binance_service
 from .auto_bot_service import auto_bot_service
 from .market_xray_service import market_xray_service
 from ..analysis.sr_zone_engine import evaluate_sr_signal
+from ..analysis.rsi_quant_engine import evaluate_rsi_signal
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -464,6 +465,113 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_r_trigger": 1.35,
             "partial_tp_enabled": True,
             "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # 4 PROFESSIONAL RSI QUANT BOTS (1 GABUNGAN + 3 TERPISAH)
+    # ==========================================================
+    "rsi_master": {
+        "id": "rsi_master",
+        "name": "RSI Quant Master (All-in-One)",
+        "badge": "RSI MASTER",
+        "accent": "rsi_blue",
+        "description": "Mesin RSI Gabungan (1h+15m): prioritas Regular/Hidden Divergence -> Cardwell Range-Shift 40/50 -> Extreme Hook + Partial TP 50%.",
+        "strategy_type": "rsi_quant_master",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.1,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "rsi_divergence": {
+        "id": "rsi_divergence",
+        "name": "RSI Divergence Sniper",
+        "badge": "RSI DIV",
+        "accent": "rsi_violet",
+        "description": "Khusus Regular Divergence (pembalikan) & Hidden Divergence (lanjut tren 1h): bandingkan 2 Swing Harga vs 2 Swing RSI(14) + Delta.",
+        "strategy_type": "rsi_divergence_only",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.4,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 30,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "rsi_range_shift": {
+        "id": "rsi_range_shift",
+        "name": "RSI Range-Shift Cardwell",
+        "badge": "RSI 40/50",
+        "accent": "rsi_cyan",
+        "description": "Anti-melawan tren (1h+15m): Uptrend 1h HANYA buy pantulan RSI 40-48; Downtrend 1h HANYA sell penolakan RSI 52-60.",
+        "strategy_type": "rsi_range_shift_only",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "rsi_failure_swing": {
+        "id": "rsi_failure_swing",
+        "name": "RSI Extreme Failure-Swing",
+        "badge": "RSI HOOK",
+        "accent": "rsi_amber",
+        "description": "Versi pro <30/>70 di TF 5m (ADX < 28.5): wajib tembus ekstrem (<27.5 / >72.5) + BB lalu tunggu RSI Hook berbalik keluar + Delta.",
+        "strategy_type": "rsi_failure_swing_only",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["SOLUSDT", "DOGEUSDT", "SUIUSDT", "ETHUSDT", "BTCUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 15,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.75,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 15,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.15,
             "multiplier": 1.0,
             "max_steps": 1,
         },
@@ -1728,6 +1836,26 @@ class BotArenaService:
                 xray=xray,
             )
 
+        # -----------------------------------------------------
+        # MODEL 18-21: Professional RSI Quant Engines (4 Models)
+        # -----------------------------------------------------
+        elif stype in ("rsi_quant_master", "rsi_divergence_only", "rsi_range_shift_only", "rsi_failure_swing_only"):
+            rsi_mode_map = {
+                "rsi_quant_master": "master",
+                "rsi_divergence_only": "divergence",
+                "rsi_range_shift_only": "range_shift",
+                "rsi_failure_swing_only": "failure_swing",
+            }
+            return evaluate_rsi_signal(
+                mode=rsi_mode_map[stype],
+                symbol=symbol,
+                htf_candles=htf_candles or [],
+                ltf_candles=candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+            )
+
         else:
             return None
 
@@ -1790,6 +1918,10 @@ class BotArenaService:
             "sr_master_combined": "S/R Bounce+Flip",
             "sr_zone_bounce": "S/R Fresh Bounce",
             "sr_flip_retest": "S/R Break-Retest",
+            "rsi_quant_master": "RSI All-in-One",
+            "rsi_divergence_only": "RSI Reg+Hid Div",
+            "rsi_range_shift_only": "Cardwell 40/50",
+            "rsi_failure_swing_only": "RSI Hook <27/72",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -1833,7 +1965,16 @@ class BotArenaService:
                 return None
 
         btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee") else None
-        needs_htf_1h = stype in ("mtf_pullback_sniper", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest")
+        needs_htf_1h = stype in (
+            "mtf_pullback_sniper",
+            "ensemble_committee",
+            "sr_master_combined",
+            "sr_zone_bounce",
+            "sr_flip_retest",
+            "rsi_quant_master",
+            "rsi_divergence_only",
+            "rsi_range_shift_only",
+        )
         needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest")
         funding_map = await self._get_funding_batch() if stype == "extreme_funding_harvester" else {}
 
