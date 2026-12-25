@@ -838,6 +838,15 @@ class BotArenaService:
                         ds["circuit_breaker_reason"] = ""
                         ds["date"] = time.strftime("%Y-%m-%d")
                         ds["start_equity"] = float(sb.get("wallet_usdt", 500.0))
+                # Recover bots previously disabled by old circuit breaker logic on an earlier date
+                today_utc = time.strftime("%Y-%m-%d", time.gmtime())
+                ds_saved = sb.get("daily_stats") or {}
+                if ds_saved.get("circuit_breaker_tripped") and ds_saved.get("date") != today_utc:
+                    cfg["enabled"] = True
+                    ds_saved["circuit_breaker_tripped"] = False
+                    ds_saved["circuit_breaker_reason"] = ""
+                    ds_saved["date"] = today_utc
+                    ds_saved["start_equity"] = float(sb.get("wallet_usdt", 500.0))
                 base["config"] = cfg
                 for k in ("initial_balance", "wallet_usdt", "peak_equity", "max_drawdown_pct"):
                     if k in sb:
@@ -976,9 +985,10 @@ class BotArenaService:
                 bot["max_drawdown_pct"] = round(dd, 2)
 
     def _reset_daily_if_needed(self, bot: Dict[str, Any], equity: float) -> None:
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         ds = bot["daily_stats"]
         if ds.get("date") != today:
+            was_tripped = bool(ds.get("circuit_breaker_tripped"))
             bot["daily_stats"] = {
                 "date": today,
                 "start_equity": equity,
@@ -987,6 +997,13 @@ class BotArenaService:
                 "circuit_breaker_tripped": False,
                 "circuit_breaker_reason": "",
             }
+            if was_tripped:
+                self._add_log(
+                    bot["id"],
+                    "SUCCESS",
+                    f"🌅 Hari baru ({today} UTC)! Daily Loss Limit otomatis direset — Bot kembali aktif memindai pasar.",
+                )
+            self._save_state()
 
     def _check_circuit_breaker(self, bot: Dict[str, Any], equity: float) -> bool:
         self._reset_daily_if_needed(bot, equity)
@@ -1001,8 +1018,13 @@ class BotArenaService:
                 reason = f"Daily Loss Limit tercapai (-{dd:.1f}% >= -{max_loss_pct}%)."
                 ds["circuit_breaker_tripped"] = True
                 ds["circuit_breaker_reason"] = reason
-                bot["config"]["enabled"] = False
-                self._add_log(bot["id"], "ERROR", f"🛑 CIRCUIT BREAKER: {reason} Bot dijeda otomatis.")
+                # Keep config['enabled']=True so the bot auto-resumes automatically on the next UTC day (00:00 UTC / 07:00 WIB)
+                self._add_log(
+                    bot["id"],
+                    "ERROR",
+                    f"🛑 CIRCUIT BREAKER: {reason} Entry dijeda hari ini & otomatis aktif lagi saat ganti hari (00:00 UTC).",
+                )
+                self._save_state()
                 return True
         return False
 
@@ -2456,6 +2478,9 @@ class BotArenaService:
         if updates.get("enabled") is True and bot["daily_stats"].get("circuit_breaker_tripped"):
             bot["daily_stats"]["circuit_breaker_tripped"] = False
             bot["daily_stats"]["circuit_breaker_reason"] = ""
+            # Reset daily baseline to current wallet+margin so manual override doesn't immediately re-trip
+            used_m = sum(float(p.get("margin", 0.0)) for p in bot.get("positions", []))
+            bot["daily_stats"]["start_equity"] = round(float(bot.get("wallet_usdt", 500.0)) + used_m, 2)
 
         status_txt = "AKTIF" if bot["config"].get("enabled") else "STANDBY"
         self._add_log(

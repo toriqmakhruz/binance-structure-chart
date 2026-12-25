@@ -665,11 +665,21 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
         {/* Circuit Breaker Alert */}
         {bot.daily_stats.circuit_breaker_tripped && (
-          <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-center space-x-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>
-              <strong>CIRCUIT BREAKER AKTIF:</strong> {bot.daily_stats.circuit_breaker_reason} Nyalakan bot kembali secara manual jika ingin melanjutkan.
-            </span>
+          <div className="p-3 rounded-lg bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                <strong>CIRCUIT BREAKER AKTIF:</strong> {bot.daily_stats.circuit_breaker_reason} Entry dijeda hari ini &amp; otomatis aktif lagi besok (00:00 UTC / 07:00 WIB).
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleToggleBot(bot.id, true)}
+              className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-100 text-[11px] font-bold transition-colors cursor-pointer shrink-0"
+            >
+              Lanjut Hari Ini
+            </button>
           </div>
         )}
 

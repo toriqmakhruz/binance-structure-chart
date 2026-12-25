@@ -112,8 +112,9 @@ class AutoBotService:
             logger.warning(f"Failed saving auto_bot_state.json: {e}")
 
     def _reset_daily_if_needed(self) -> None:
-        today = time.strftime("%Y-%m-%d")
+        today = time.strftime("%Y-%m-%d", time.gmtime())
         if self.daily_stats.get("date") != today:
+            was_tripped = bool(self.daily_stats.get("circuit_breaker_tripped"))
             self.daily_stats = {
                 "date": today,
                 "start_equity": 0.0,
@@ -122,6 +123,8 @@ class AutoBotService:
                 "circuit_breaker_tripped": False,
                 "circuit_breaker_reason": "",
             }
+            if was_tripped:
+                self.add_log("SUCCESS", f"🌅 Hari baru ({today} UTC)! Daily Circuit Breaker otomatis direset — Bot kembali aktif.")
             self._save_state()
 
     def add_log(self, level: str, message: str, symbol: Optional[str] = None) -> None:
@@ -187,6 +190,7 @@ class AutoBotService:
         if updates.get("enabled") is True and self.daily_stats.get("circuit_breaker_tripped"):
             self.daily_stats["circuit_breaker_tripped"] = False
             self.daily_stats["circuit_breaker_reason"] = ""
+            self.daily_stats["start_equity"] = 0.0
 
         self._save_state()
         status_label = "AKTIF" if self.config.get("enabled") else "NONAKTIF"
@@ -318,11 +322,11 @@ class AutoBotService:
                 reason = f"Daily Loss Limit tercapai (-{drawdown_pct:.2f}% >= -{max_loss_pct}%)."
                 self.daily_stats["circuit_breaker_tripped"] = True
                 self.daily_stats["circuit_breaker_reason"] = reason
-                self.config["enabled"] = False
+                # Keep config['enabled']=True so Main Bot auto-resumes automatically at 00:00 UTC next day
                 self._save_state()
-                self.add_log("ERROR", f"🛑 CIRCUIT BREAKER: {reason} Bot dihentikan otomatis.")
+                self.add_log("ERROR", f"🛑 CIRCUIT BREAKER: {reason} Entry dijeda hari ini & otomatis aktif lagi saat ganti hari (00:00 UTC).")
                 if telegram_service.settings.get("bot_token") and telegram_service.settings.get("chat_id"):
-                    await telegram_service.send_message(f"🛑 <b>DAILY CIRCUIT BREAKER</b>\n{reason}\nBot otomatis dimatikan sampai besok.")
+                    await telegram_service.send_message(f"🛑 <b>DAILY CIRCUIT BREAKER</b>\n{reason}\nEntry dijeda hari ini & bot akan otomatis aktif kembali besok (00:00 UTC).")
                 return True
         return False
 
