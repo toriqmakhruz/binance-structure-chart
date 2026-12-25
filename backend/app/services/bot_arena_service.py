@@ -17,6 +17,7 @@ from .news_service import news_service
 from ..analysis.sr_zone_engine import evaluate_sr_signal
 from ..analysis.rsi_quant_engine import evaluate_rsi_signal
 from ..analysis.apex_quantum_engine import evaluate_apex_quantum_signal, check_macro_news_kill_switch
+from ..analysis.smc_bot_engine import evaluate_smc_signal
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -599,6 +600,84 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_r_trigger": 1.1,
             "partial_tp_enabled": True,
             "partial_tp_r": 1.1,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "smc_master": {
+        "id": "smc_master",
+        "name": "SMC Institutional Master (5-Layer)",
+        "badge": "SMC MASTER",
+        "accent": "smc_emerald",
+        "description": "Smart Money Concept Top-Down 5-Layer (TF 15m + Bias 1H): Premium/Discount Zone + Liquidity Sweep + Fresh Order Block/FVG + Orderflow Guard + 3-Stage Exit & Macro Kill-Switch.",
+        "strategy_type": "smc_institutional_master",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "BNBUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 20,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "smc_sweep_choch": {
+        "id": "smc_sweep_choch",
+        "name": "SMC Sweep + CHoCH Sniper",
+        "badge": "SMC SWEEP",
+        "accent": "smc_violet",
+        "description": "Sniper Reversal SMC di TF 5m: wajib tunggu Liquidity Sweep (EQH/EQL atau Swing Wick) diikuti CHoCH / Displacement + Orderflow untuk tangkap pembalikan R:R tinggi.",
+        "strategy_type": "smc_sweep_choch",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["SOLUSDT", "DOGEUSDT", "SUIUSDT", "ETHUSDT", "BTCUSDT", "XRPUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.5,
+            "daily_loss_limit_pct": 9.0,
+            "cooldown_minutes": 15,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.25,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "smc_bos_ote": {
+        "id": "smc_bos_ote",
+        "name": "SMC BOS + OTE Continuation",
+        "badge": "SMC OTE",
+        "accent": "smc_cyan",
+        "description": "Trend-Following SMC (LIMIT Maker) di TF 15m + Bias 1H: tunggu BOS searah tren lalu pasang LIMIT order di zona Discount/Premium Fresh OB + FVG / OTE (0.618-0.786).",
+        "strategy_type": "smc_bos_ote",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "BNBUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.4,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 20,
+            "order_type": "LIMIT",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.2,
             "multiplier": 1.0,
             "max_steps": 1,
         },
@@ -2012,6 +2091,19 @@ class BotArenaService:
                 timeframe=str(cfg.get("timeframe", "5m")),
             )
 
+        elif stype in ("smc_institutional_master", "smc_sweep_choch", "smc_bos_ote"):
+            return evaluate_smc_signal(
+                mode=stype,
+                symbol=symbol,
+                ltf_candles=candles,
+                htf_candles=htf_candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+                xray=xray,
+                timeframe=str(cfg.get("timeframe", "15m")),
+            )
+
         else:
             return None
 
@@ -2083,6 +2175,9 @@ class BotArenaService:
             "rsi_divergence_only": "RSI Reg+Hid Div",
             "rsi_range_shift_only": "Cardwell 40/50",
             "rsi_failure_swing_only": "RSI Hook <27/72",
+            "smc_institutional_master": "SMC 5-Layer",
+            "smc_sweep_choch": "Sweep+CHoCH",
+            "smc_bos_ote": "BOS+OTE LIMIT",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2137,13 +2232,27 @@ class BotArenaService:
             "rsi_divergence_only",
             "rsi_range_shift_only",
             "apex_quantum_sniper",
+            "smc_institutional_master",
+            "smc_sweep_choch",
+            "smc_bos_ote",
         )
         needs_htf_4h = stype == "apex_quantum_sniper"
-        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest", "apex_quantum_sniper")
+        needs_xray = stype in (
+            "whale_contrarian",
+            "wall_bounce_limit",
+            "ensemble_committee",
+            "sr_master_combined",
+            "sr_zone_bounce",
+            "sr_flip_retest",
+            "apex_quantum_sniper",
+            "smc_institutional_master",
+            "smc_sweep_choch",
+            "smc_bos_ote",
+        )
         funding_map = await self._get_funding_batch() if stype in ("extreme_funding_harvester", "apex_quantum_sniper") else {}
 
-        # Layer 1 Macro News Kill-Switch for APEX Quantum Sniper
-        if stype == "apex_quantum_sniper":
+        # Layer 1 Macro News Kill-Switch for APEX Quantum & SMC Institutional Master
+        if stype in ("apex_quantum_sniper", "smc_institutional_master"):
             try:
                 news_hub = await news_service.get_news_hub(force_refresh=False)
                 ks_reason = check_macro_news_kill_switch((news_hub or {}).get("macro_calendar"))

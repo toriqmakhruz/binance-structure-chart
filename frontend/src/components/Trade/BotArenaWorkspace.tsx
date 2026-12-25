@@ -36,7 +36,8 @@ import {
   TrendingUp,
   AlertTriangle,
   Crown,
-  BarChart3
+  BarChart3,
+  Crosshair
 } from 'lucide-react'
 import {
   ArenaGlobalAnalyticsDashboard,
@@ -67,6 +68,9 @@ type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
   'apex_quantum',
+  'smc_master',
+  'smc_sweep_choch',
+  'smc_bos_ote',
   'turbo_scalp',
   'snowball',
   'martingale',
@@ -257,6 +261,27 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-amber-500/20 via-emerald-500/10 to-transparent',
     tabActive: 'bg-amber-400/20 text-amber-200 border-amber-400/70',
     icon: Crown
+  },
+  smc_emerald: {
+    badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60',
+    border: 'border-emerald-400/50',
+    glow: 'from-emerald-500/20 via-teal-500/10 to-transparent',
+    tabActive: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/70',
+    icon: Landmark
+  },
+  smc_violet: {
+    badge: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/60',
+    border: 'border-fuchsia-400/50',
+    glow: 'from-fuchsia-500/20 via-violet-500/10 to-transparent',
+    tabActive: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/70',
+    icon: Crosshair
+  },
+  smc_cyan: {
+    badge: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60',
+    border: 'border-cyan-400/50',
+    glow: 'from-cyan-500/20 via-sky-500/10 to-transparent',
+    tabActive: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/70',
+    icon: Layers
   }
 }
 
@@ -1249,7 +1274,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Bot Arena Control Center — {(data?.leaderboard?.length || 22)} Bot Independen
+                Bot Arena Control Center — {(data?.leaderboard?.length || 25)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1292,7 +1317,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 22})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 25})</span>
         </button>
 
         <button
