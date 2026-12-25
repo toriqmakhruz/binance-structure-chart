@@ -963,6 +963,108 @@ export interface ArenaBotKPI {
   max_drawdown_pct: number
 }
 
+export interface ArenaEquityPoint {
+  idx: number
+  time_str: string
+  symbol: string
+  side: string
+  pnl: number
+  equity: number
+  drawdown_pct: number
+}
+
+export interface ArenaDirectionStat {
+  trades: number
+  wins: number
+  losses: number
+  win_rate_pct: number
+  net_pnl: number
+  avg_pnl: number
+  fees: number
+  profit_factor: number
+}
+
+export interface ArenaSymbolStat {
+  symbol: string
+  trades: number
+  wins: number
+  losses: number
+  win_rate_pct: number
+  net_pnl: number
+  gross_pnl: number
+  fees: number
+  avg_roe_pct: number
+  profit_factor: number
+}
+
+export interface ArenaExitReasonStat {
+  reason: string
+  count: number
+  share_pct: number
+  win_rate_pct: number
+  net_pnl: number
+}
+
+export interface ArenaSessionStat {
+  session: string
+  utc_range: string
+  trades: number
+  wins: number
+  win_rate_pct: number
+  net_pnl: number
+}
+
+export interface ArenaDailyPnlStat {
+  date: string
+  trades: number
+  wins: number
+  win_rate_pct: number
+  net_pnl: number
+  fees: number
+}
+
+export interface ArenaTradeHighlight {
+  symbol: string
+  side: string
+  pnl: number
+  roe_pct: number
+  closed_at_str: string
+  close_reason: string
+}
+
+export interface ArenaBotAnalytics {
+  health_score: number
+  grade: string
+  expectancy: number
+  sharpe_ratio: number
+  sortino_ratio: number
+  calmar_ratio: number
+  recovery_factor: number
+  gross_profit: number
+  gross_loss: number
+  fee_impact_pct: number
+  fee_to_capital_pct: number
+  max_dd_usd: number
+  max_win_streak: number
+  max_loss_streak: number
+  current_streak: number
+  avg_hold_min: number
+  avg_win_hold_min: number
+  avg_loss_hold_min: number
+  best_trade: ArenaTradeHighlight | null
+  worst_trade: ArenaTradeHighlight | null
+  equity_curve: ArenaEquityPoint[]
+  direction_stats: {
+    LONG: ArenaDirectionStat
+    SHORT: ArenaDirectionStat
+  }
+  symbol_stats: ArenaSymbolStat[]
+  exit_reason_stats: ArenaExitReasonStat[]
+  session_stats: ArenaSessionStat[]
+  daily_pnl: ArenaDailyPnlStat[]
+  insights: string[]
+}
+
 export type ArenaAccent =
   | 'amber'
   | 'cyan'
@@ -1019,6 +1121,7 @@ export interface ArenaBotDetail {
   effective_risk_pct: number
   step_label: string
   kpi: ArenaBotKPI
+  analytics?: ArenaBotAnalytics
   positions: ArenaPosition[]
   journal: ArenaJournalRecord[]
   logs: ArenaBotLog[]
@@ -1043,6 +1146,12 @@ export interface ArenaLeaderboardRow {
   open_trades: number
   max_drawdown_pct: number
   step_info: string
+  expectancy?: number
+  sharpe_ratio?: number
+  health_score?: number
+  grade?: string
+  avg_hold_min?: number
+  total_fees?: number
 }
 
 export interface ArenaOverviewResponse {

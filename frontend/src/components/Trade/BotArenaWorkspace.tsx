@@ -35,8 +35,13 @@ import {
   XCircle,
   TrendingUp,
   AlertTriangle,
-  Crown
+  Crown,
+  BarChart3
 } from 'lucide-react'
+import {
+  ArenaGlobalAnalyticsDashboard,
+  BotDetailAnalyticsView
+} from './BotArenaAnalytics'
 import {
   ArenaOverviewResponse,
   ArenaBotDetail,
@@ -260,7 +265,8 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   onSelectSymbol
 }) => {
   const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
-  const [subView, setSubView] = useState<'overview' | 'settings' | 'journal'>('overview')
+  const [subView, setSubView] = useState<'overview' | 'analytics' | 'settings' | 'journal'>('overview')
+  const [analyticsBotId, setAnalyticsBotId] = useState<string | null>(null)
   const [data, setData] = useState<ArenaOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -290,7 +296,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
   // Sync settings form whenever user switches bot tab
   useEffect(() => {
-    if (activeTab === 'leaderboard' || !data?.bots?.[activeTab]) {
+    if (activeTab === 'leaderboard' || activeTab === 'analytics' || !data?.bots?.[activeTab]) {
       setForm(null)
       return
     }
@@ -302,7 +308,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   }, [activeTab])
 
   const selectedBot: ArenaBotDetail | null =
-    activeTab !== 'leaderboard' && data?.bots ? data.bots[activeTab] || null : null
+    activeTab !== 'leaderboard' && activeTab !== 'analytics' && data?.bots ? data.bots[activeTab] || null : null
 
   const handleToggleBot = async (botId: string, nextEnabled: boolean) => {
     if (busy) return
@@ -553,7 +559,17 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                       <td className="px-4 py-3 text-right text-slate-200">{r.win_rate_pct.toFixed(1)}% ({r.total_trades})</td>
                       <td className="px-4 py-3 text-right text-amber-300">{r.profit_factor.toFixed(2)}</td>
                       <td className="px-4 py-3 text-right text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAnalyticsBotId(r.id)
+                            setActiveTab('analytics')
+                          }}
+                          className="px-2.5 py-1 rounded bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/45 text-violet-200 text-[11px] font-sans font-bold cursor-pointer"
+                        >
+                          📊 Analisis
+                        </button>
                         <button
                           type="button"
                           onClick={() => setActiveTab(r.id as ArenaTabId)}
@@ -758,7 +774,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
         </div>
 
         {/* Sub-Tabs inside Bot Dashboard */}
-        <div className="flex items-center space-x-2 border-b border-[#253044] pb-2">
+        <div className="flex items-center flex-wrap gap-2 border-b border-[#253044] pb-2">
           <button
             type="button"
             onClick={() => setSubView('overview')}
@@ -770,6 +786,23 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           >
             <Activity className="w-3.5 h-3.5" />
             <span>Posisi Aktif ({bot.positions.length}) & Log Live</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('analytics')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'analytics'
+                ? 'bg-violet-500/20 text-violet-200 border border-violet-400/50'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Analisis Performa Detail</span>
+            {bot.analytics?.grade && bot.analytics.grade !== 'N/A' && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-100">
+                {bot.analytics.grade}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -929,6 +962,11 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Sub-View 1B: Deep Per-Bot Performance Analytics */}
+        {subView === 'analytics' && (
+          <BotDetailAnalyticsView bot={bot} onSelectSymbol={onSelectSymbol} />
         )}
 
         {/* Sub-View 2: Independent Journal */}
@@ -1257,6 +1295,19 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           <span>🏆 Leaderboard ({data?.leaderboard?.length || 22})</span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab('analytics')}
+          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'analytics'
+              ? 'bg-violet-500/20 text-violet-200 border-violet-400/60'
+              : 'bg-[#151b28] text-violet-300/80 border-slate-800 hover:text-white'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>📊 Dashboard Analisis</span>
+        </button>
+
         {ARENA_BOT_ORDER.map((id) => {
           const b = data?.bots?.[id]
           const theme = ACCENT_MAP[b?.accent || 'amber'] || ACCENT_MAP.amber
@@ -1306,6 +1357,14 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           </div>
         ) : activeTab === 'leaderboard' ? (
           renderLeaderboard()
+        ) : activeTab === 'analytics' && data ? (
+          <ArenaGlobalAnalyticsDashboard
+            data={data}
+            selectedBotId={analyticsBotId}
+            onSelectBotId={setAnalyticsBotId}
+            onSelectSymbol={onSelectSymbol}
+            onOpenBotControl={(botId) => setActiveTab(botId)}
+          />
         ) : selectedBot ? (
           renderBotDashboard(selectedBot)
         ) : null}

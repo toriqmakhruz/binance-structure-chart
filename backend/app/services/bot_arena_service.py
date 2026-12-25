@@ -2341,6 +2341,454 @@ class BotArenaService:
             "max_drawdown_pct": round(float(bot.get("max_drawdown_pct", 0.0)), 2),
         }
 
+    def _categorize_exit_reason(self, reason: str) -> str:
+        r = (reason or "").lower()
+        if "take profit" in r or "tp3" in r or "tp " in r:
+            return "Take Profit"
+        if "trailing" in r:
+            return "Trailing Stop"
+        if "breakeven" in r or "sl+" in r:
+            return "Breakeven SL+"
+        if "time stop" in r or "timeout" in r or "expired" in r:
+            return "Time Stop"
+        if "manual" in r or "close all" in r:
+            return "Manual Close"
+        if "stop loss" in r or "sl " in r or "sl hit" in r:
+            return "Stop Loss"
+        return "Lainnya"
+
+    def _compute_analytics(self, bot: Dict[str, Any], equity: float, kpi: Dict[str, Any]) -> Dict[str, Any]:
+        """Compute deep per-bot quant analytics from full closed-trade journal."""
+        journal = bot.get("journal", []) or []
+        init_bal = float(bot.get("initial_balance", 500.0) or 500.0)
+
+        # Sort chronologically (oldest -> newest) for accurate equity curve & streak reconstruction
+        chronological = sorted(
+            journal,
+            key=lambda x: (int(x.get("closed_at", 0) or 0), str(x.get("closed_at_str", ""))),
+        )
+
+        # 1. Equity curve, drawdown series, streaks, holding duration, best/worst trade
+        eq_running = init_bal
+        peak_eq = init_bal
+        max_dd_pct = 0.0
+        max_dd_usd = 0.0
+
+        equity_curve: List[Dict[str, Any]] = [
+            {
+                "idx": 0,
+                "time_str": "Start",
+                "symbol": "INIT",
+                "side": "-",
+                "pnl": 0.0,
+                "equity": round(init_bal, 2),
+                "drawdown_pct": 0.0,
+            }
+        ]
+
+        returns_pct: List[float] = []
+        hold_mins_all: List[float] = []
+        hold_mins_win: List[float] = []
+        hold_mins_loss: List[float] = []
+
+        max_win_streak = 0
+        max_loss_streak = 0
+        cur_streak = 0
+
+        best_trade = None
+        worst_trade = None
+
+        dir_acc: Dict[str, Dict[str, Any]] = {
+            "LONG": {"trades": 0, "wins": 0, "losses": 0, "net_pnl": 0.0, "gross_win": 0.0, "gross_loss": 0.0, "fees": 0.0},
+            "SHORT": {"trades": 0, "wins": 0, "losses": 0, "net_pnl": 0.0, "gross_win": 0.0, "gross_loss": 0.0, "fees": 0.0},
+        }
+        sym_acc: Dict[str, Dict[str, Any]] = {}
+        exit_acc: Dict[str, Dict[str, Any]] = {}
+        daily_acc: Dict[str, Dict[str, Any]] = {}
+        session_acc: Dict[str, Dict[str, Any]] = {
+            "Asia (07-15 WIB)": {"session": "Asia (07-15 WIB)", "utc_range": "00-08 UTC", "trades": 0, "wins": 0, "net_pnl": 0.0},
+            "London (15-20 WIB)": {"session": "London (15-20 WIB)", "utc_range": "08-13 UTC", "trades": 0, "wins": 0, "net_pnl": 0.0},
+            "New York (20-04 WIB)": {"session": "New York (20-04 WIB)", "utc_range": "13-21 UTC", "trades": 0, "wins": 0, "net_pnl": 0.0},
+            "Late NY (04-07 WIB)": {"session": "Late NY (04-07 WIB)", "utc_range": "21-00 UTC", "trades": 0, "wins": 0, "net_pnl": 0.0},
+        }
+
+        gross_profit = 0.0
+        gross_loss = 0.0
+        total_gross_abs = 0.0
+
+        for idx, j in enumerate(chronological, start=1):
+            pnl = float(j.get("realized_pnl", 0.0) or 0.0)
+            gross = float(j.get("gross_pnl", pnl) or 0.0)
+            fee = float(j.get("fee", 0.0) or 0.0)
+            roe = float(j.get("roe_pct", 0.0) or 0.0)
+            side = str(j.get("side", "LONG")).upper()
+            sym = str(j.get("symbol", "UNKNOWN")).upper()
+            closed_str = str(j.get("closed_at_str", ""))
+
+            prev_eq = eq_running if eq_running > 0 else init_bal
+            ret_pct = (pnl / prev_eq) * 100.0 if prev_eq > 0 else 0.0
+            returns_pct.append(ret_pct)
+
+            eq_running = round(eq_running + pnl, 2)
+            if eq_running > peak_eq:
+                peak_eq = eq_running
+            dd_usd = max(0.0, peak_eq - eq_running)
+            dd_pct = (dd_usd / peak_eq) * 100.0 if peak_eq > 0 else 0.0
+            if dd_pct > max_dd_pct:
+                max_dd_pct = dd_pct
+            if dd_usd > max_dd_usd:
+                max_dd_usd = dd_usd
+
+            equity_curve.append(
+                {
+                    "idx": idx,
+                    "time_str": closed_str,
+                    "symbol": sym,
+                    "side": side,
+                    "pnl": round(pnl, 2),
+                    "equity": eq_running,
+                    "drawdown_pct": round(dd_pct, 2),
+                }
+            )
+
+            # Streaks & gross profit/loss
+            is_win = pnl > 0
+            is_loss = pnl < 0
+            if is_win:
+                gross_profit += pnl
+                cur_streak = cur_streak + 1 if cur_streak > 0 else 1
+                if cur_streak > max_win_streak:
+                    max_win_streak = cur_streak
+            elif is_loss:
+                gross_loss += abs(pnl)
+                cur_streak = cur_streak - 1 if cur_streak < 0 else -1
+                if abs(cur_streak) > max_loss_streak:
+                    max_loss_streak = abs(cur_streak)
+            total_gross_abs += abs(gross)
+
+            # Holding duration
+            op_ts = int(j.get("opened_at", 0) or 0)
+            cl_ts = int(j.get("closed_at", 0) or 0)
+            if op_ts > 0 and cl_ts >= op_ts:
+                dur_min = (cl_ts - op_ts) / 60.0
+                hold_mins_all.append(dur_min)
+                if is_win:
+                    hold_mins_win.append(dur_min)
+                elif is_loss:
+                    hold_mins_loss.append(dur_min)
+
+            # Best / Worst trade
+            t_snap = {
+                "symbol": sym,
+                "side": side,
+                "pnl": round(pnl, 2),
+                "roe_pct": round(roe, 2),
+                "closed_at_str": closed_str,
+                "close_reason": str(j.get("close_reason", "")),
+            }
+            if best_trade is None or pnl > best_trade["pnl"]:
+                best_trade = t_snap
+            if worst_trade is None or pnl < worst_trade["pnl"]:
+                worst_trade = t_snap
+
+            # Direction accumulator
+            d_row = dir_acc.get(side)
+            if d_row is not None:
+                d_row["trades"] += 1
+                d_row["net_pnl"] += pnl
+                d_row["fees"] += fee
+                if is_win:
+                    d_row["wins"] += 1
+                    d_row["gross_win"] += pnl
+                elif is_loss:
+                    d_row["losses"] += 1
+                    d_row["gross_loss"] += abs(pnl)
+
+            # Symbol accumulator
+            s_row = sym_acc.setdefault(
+                sym,
+                {
+                    "symbol": sym,
+                    "trades": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "net_pnl": 0.0,
+                    "gross_pnl": 0.0,
+                    "fees": 0.0,
+                    "gross_win": 0.0,
+                    "gross_loss": 0.0,
+                    "roe_sum": 0.0,
+                },
+            )
+            s_row["trades"] += 1
+            s_row["net_pnl"] += pnl
+            s_row["gross_pnl"] += gross
+            s_row["fees"] += fee
+            s_row["roe_sum"] += roe
+            if is_win:
+                s_row["wins"] += 1
+                s_row["gross_win"] += pnl
+            elif is_loss:
+                s_row["losses"] += 1
+                s_row["gross_loss"] += abs(pnl)
+
+            # Exit reason accumulator
+            cat = self._categorize_exit_reason(str(j.get("close_reason", "")))
+            e_row = exit_acc.setdefault(cat, {"reason": cat, "count": 0, "wins": 0, "net_pnl": 0.0})
+            e_row["count"] += 1
+            e_row["net_pnl"] += pnl
+            if is_win:
+                e_row["wins"] += 1
+
+            # Daily PnL accumulator
+            day_key = closed_str[:10] if len(closed_str) >= 10 else "Unknown"
+            day_row = daily_acc.setdefault(day_key, {"date": day_key, "trades": 0, "wins": 0, "net_pnl": 0.0, "fees": 0.0})
+            day_row["trades"] += 1
+            day_row["net_pnl"] += pnl
+            day_row["fees"] += fee
+            if is_win:
+                day_row["wins"] += 1
+
+            # Session accumulator (UTC hour from opened_at or closed_at)
+            ref_ts = op_ts if op_ts > 0 else cl_ts
+            if ref_ts > 0:
+                utc_hour = datetime.fromtimestamp(ref_ts, tz=timezone.utc).hour
+                if 0 <= utc_hour < 8:
+                    sess_key = "Asia (07-15 WIB)"
+                elif 8 <= utc_hour < 13:
+                    sess_key = "London (15-20 WIB)"
+                elif 13 <= utc_hour < 21:
+                    sess_key = "New York (20-04 WIB)"
+                else:
+                    sess_key = "Late NY (04-07 WIB)"
+                sr = session_acc[sess_key]
+                sr["trades"] += 1
+                sr["net_pnl"] += pnl
+                if is_win:
+                    sr["wins"] += 1
+
+        # Append live mark-to-market point if unrealized PnL differs from closed equity
+        if abs(equity - eq_running) >= 0.05:
+            live_peak = max(peak_eq, equity)
+            live_dd = ((live_peak - equity) / live_peak) * 100.0 if live_peak > 0 else 0.0
+            equity_curve.append(
+                {
+                    "idx": len(chronological) + 1,
+                    "time_str": "Live Now",
+                    "symbol": "LIVE",
+                    "side": "OPEN",
+                    "pnl": round(equity - eq_running, 2),
+                    "equity": round(equity, 2),
+                    "drawdown_pct": round(live_dd, 2),
+                }
+            )
+
+        # Downsample equity curve gracefully if > 140 trades while keeping first, peak, trough, and last
+        if len(equity_curve) > 140:
+            step = max(1, len(equity_curve) // 120)
+            sampled = [equity_curve[0]] + equity_curve[1:-1:step] + [equity_curve[-1]]
+            equity_curve = sampled
+
+        # Quant ratios
+        n_trades = len(chronological)
+        wr_dec = (kpi["wins"] / n_trades) if n_trades > 0 else 0.0
+        expectancy = round((wr_dec * kpi["avg_win"]) - ((1.0 - wr_dec) * kpi["avg_loss"]), 2) if n_trades > 0 else 0.0
+
+        sharpe = 0.0
+        sortino = 0.0
+        if len(returns_pct) >= 2:
+            mean_r = sum(returns_pct) / len(returns_pct)
+            var_r = sum((r - mean_r) ** 2 for r in returns_pct) / max(1, len(returns_pct) - 1)
+            std_r = math.sqrt(var_r)
+            if std_r > 1e-9:
+                sharpe = round((mean_r / std_r) * math.sqrt(len(returns_pct)), 2)
+            downside = [min(0.0, r) for r in returns_pct]
+            down_var = sum(d * d for d in downside) / len(downside)
+            down_std = math.sqrt(down_var)
+            if down_std > 1e-9:
+                sortino = round((mean_r / down_std) * math.sqrt(len(returns_pct)), 2)
+            elif mean_r > 0:
+                sortino = 9.99
+
+        effective_dd_pct = max(max_dd_pct, float(kpi.get("max_drawdown_pct", 0.0) or 0.0))
+        calmar = round(kpi["roi_pct"] / effective_dd_pct, 2) if effective_dd_pct > 0.1 else (round(kpi["roi_pct"], 2) if kpi["roi_pct"] > 0 else 0.0)
+        recovery_factor = round(kpi["net_pnl"] / max_dd_usd, 2) if max_dd_usd > 0.5 else (9.99 if kpi["net_pnl"] > 0 else 0.0)
+        fee_impact_pct = round((kpi["total_fees"] / gross_profit) * 100.0, 1) if gross_profit > 0 else (100.0 if kpi["total_fees"] > 0 else 0.0)
+        fee_to_capital_pct = round((kpi["total_fees"] / init_bal) * 100.0, 2)
+
+        avg_hold_min = round(sum(hold_mins_all) / len(hold_mins_all), 1) if hold_mins_all else 0.0
+        avg_win_hold_min = round(sum(hold_mins_win) / len(hold_mins_win), 1) if hold_mins_win else 0.0
+        avg_loss_hold_min = round(sum(hold_mins_loss) / len(hold_mins_loss), 1) if hold_mins_loss else 0.0
+
+        # Finalize direction stats
+        direction_stats = {}
+        for side_k, d in dir_acc.items():
+            t = d["trades"]
+            d_pf = round(d["gross_win"] / d["gross_loss"], 2) if d["gross_loss"] > 0 else (99.0 if d["gross_win"] > 0 else 0.0)
+            direction_stats[side_k] = {
+                "trades": t,
+                "wins": d["wins"],
+                "losses": d["losses"],
+                "win_rate_pct": round((d["wins"] / t) * 100.0, 1) if t > 0 else 0.0,
+                "net_pnl": round(d["net_pnl"], 2),
+                "avg_pnl": round(d["net_pnl"] / t, 2) if t > 0 else 0.0,
+                "fees": round(d["fees"], 2),
+                "profit_factor": d_pf,
+            }
+
+        # Finalize symbol stats (sorted by net_pnl desc)
+        symbol_stats = []
+        for s in sym_acc.values():
+            t = s["trades"]
+            s_pf = round(s["gross_win"] / s["gross_loss"], 2) if s["gross_loss"] > 0 else (99.0 if s["gross_win"] > 0 else 0.0)
+            symbol_stats.append(
+                {
+                    "symbol": s["symbol"],
+                    "trades": t,
+                    "wins": s["wins"],
+                    "losses": s["losses"],
+                    "win_rate_pct": round((s["wins"] / t) * 100.0, 1) if t > 0 else 0.0,
+                    "net_pnl": round(s["net_pnl"], 2),
+                    "gross_pnl": round(s["gross_pnl"], 2),
+                    "fees": round(s["fees"], 2),
+                    "avg_roe_pct": round(s["roe_sum"] / t, 2) if t > 0 else 0.0,
+                    "profit_factor": s_pf,
+                }
+            )
+        symbol_stats.sort(key=lambda x: (x["net_pnl"], x["win_rate_pct"]), reverse=True)
+
+        # Finalize exit reason stats
+        exit_reason_stats = []
+        for e in exit_acc.values():
+            exit_reason_stats.append(
+                {
+                    "reason": e["reason"],
+                    "count": e["count"],
+                    "share_pct": round((e["count"] / n_trades) * 100.0, 1) if n_trades > 0 else 0.0,
+                    "win_rate_pct": round((e["wins"] / e["count"]) * 100.0, 1) if e["count"] > 0 else 0.0,
+                    "net_pnl": round(e["net_pnl"], 2),
+                }
+            )
+        exit_reason_stats.sort(key=lambda x: x["count"], reverse=True)
+
+        # Finalize session stats
+        session_stats = []
+        for sr in session_acc.values():
+            t = sr["trades"]
+            session_stats.append(
+                {
+                    "session": sr["session"],
+                    "utc_range": sr["utc_range"],
+                    "trades": t,
+                    "wins": sr["wins"],
+                    "win_rate_pct": round((sr["wins"] / t) * 100.0, 1) if t > 0 else 0.0,
+                    "net_pnl": round(sr["net_pnl"], 2),
+                }
+            )
+
+        # Finalize daily PnL (chronological)
+        daily_pnl = sorted(
+            [
+                {
+                    "date": d["date"],
+                    "trades": d["trades"],
+                    "wins": d["wins"],
+                    "win_rate_pct": round((d["wins"] / d["trades"]) * 100.0, 1) if d["trades"] > 0 else 0.0,
+                    "net_pnl": round(d["net_pnl"], 2),
+                    "fees": round(d["fees"], 2),
+                }
+                for d in daily_acc.values()
+            ],
+            key=lambda x: x["date"],
+        )
+
+        # Composite Health Score (0-100) & Grade + Diagnostics
+        if n_trades == 0:
+            health_score = 50
+            grade = "N/A"
+            insights = ["Belum ada histori trade tertutup. Biarkan bot mengumpulkan minimal 10-20 trade untuk evaluasi statistik valid."]
+        else:
+            pf_score = min(30.0, max(0.0, (min(kpi["profit_factor"], 3.0) / 2.0) * 24.0))
+            roi_score = min(25.0, max(0.0, 12.5 + kpi["roi_pct"] * 0.6))
+            wr_score = min(20.0, max(0.0, (kpi["win_rate_pct"] / 65.0) * 20.0))
+            dd_score = max(0.0, 15.0 - effective_dd_pct * 0.65)
+            exp_score = 10.0 if expectancy > 0 else max(0.0, 5.0 + expectancy * 0.5)
+            health_score = int(round(max(0.0, min(100.0, pf_score + roi_score + wr_score + dd_score + exp_score))))
+
+            if health_score >= 85:
+                grade = "S"
+            elif health_score >= 74:
+                grade = "A"
+            elif health_score >= 62:
+                grade = "B"
+            elif health_score >= 48:
+                grade = "C"
+            elif health_score >= 34:
+                grade = "D"
+            else:
+                grade = "F"
+
+            insights: List[str] = []
+            if kpi["profit_factor"] >= 1.5 and kpi["roi_pct"] > 0:
+                insights.append(f"Edge statistik kuat: Profit Factor {kpi['profit_factor']:.2f} dengan expectancy +${expectancy:.2f}/trade.")
+            elif kpi["profit_factor"] < 0.9:
+                insights.append(f"Profit Factor rendah ({kpi['profit_factor']:.2f}) — evaluasi filter entry atau perbesar target R:R.")
+
+            if fee_impact_pct > 35.0 and kpi["total_fees"] > 5.0:
+                insights.append(f"Biaya fee Binance tinggi (${kpi['total_fees']:.2f} atau {fee_impact_pct:.0f}% dari gross profit) — pertimbangkan perlebar SL atau pakai order LIMIT.")
+
+            l_st = direction_stats["LONG"]
+            s_st = direction_stats["SHORT"]
+            if l_st["trades"] >= 3 and s_st["trades"] >= 3:
+                if l_st["net_pnl"] - s_st["net_pnl"] >= 15.0:
+                    insights.append(f"Bias LONG unggul jauh (+${l_st['net_pnl']:.2f}, WR {l_st['win_rate_pct']:.0f}%) dibanding SHORT (${s_st['net_pnl']:+.2f}, WR {s_st['win_rate_pct']:.0f}%).")
+                elif s_st["net_pnl"] - l_st["net_pnl"] >= 15.0:
+                    insights.append(f"Bias SHORT unggul jauh (+${s_st['net_pnl']:.2f}, WR {s_st['win_rate_pct']:.0f}%) dibanding LONG (${l_st['net_pnl']:+.2f}, WR {l_st['win_rate_pct']:.0f}%).")
+
+            if symbol_stats:
+                top_sym = symbol_stats[0]
+                bot_sym = symbol_stats[-1]
+                if top_sym["net_pnl"] > 5.0:
+                    insights.append(f"Pair paling profit: {top_sym['symbol']} (+${top_sym['net_pnl']:.2f} dari {top_sym['trades']} trade, WR {top_sym['win_rate_pct']:.0f}%).")
+                if len(symbol_stats) > 1 and bot_sym["net_pnl"] < -10.0:
+                    insights.append(f"Pair paling membebani: {bot_sym['symbol']} (${bot_sym['net_pnl']:+.2f}) — pertimbangkan keluarkan dari watchlist bot ini.")
+
+            if effective_dd_pct >= 18.0:
+                insights.append(f"Drawdown historis cukup dalam (-{effective_dd_pct:.1f}%) — turunkan Risk/Trade atau Leverage untuk menjaga kurva modal.")
+
+            if not insights:
+                insights.append("Performa masih dalam fase stabilisasi. Pantau konsistensi Win Rate dan rasio R:R hingga 20+ trade.")
+
+        return {
+            "health_score": health_score,
+            "grade": grade,
+            "expectancy": expectancy,
+            "sharpe_ratio": sharpe,
+            "sortino_ratio": sortino,
+            "calmar_ratio": calmar,
+            "recovery_factor": recovery_factor,
+            "gross_profit": round(gross_profit, 2),
+            "gross_loss": round(gross_loss, 2),
+            "fee_impact_pct": fee_impact_pct,
+            "fee_to_capital_pct": fee_to_capital_pct,
+            "max_dd_usd": round(max_dd_usd, 2),
+            "max_win_streak": max_win_streak,
+            "max_loss_streak": max_loss_streak,
+            "current_streak": cur_streak,
+            "avg_hold_min": avg_hold_min,
+            "avg_win_hold_min": avg_win_hold_min,
+            "avg_loss_hold_min": avg_loss_hold_min,
+            "best_trade": best_trade,
+            "worst_trade": worst_trade,
+            "equity_curve": equity_curve,
+            "direction_stats": direction_stats,
+            "symbol_stats": symbol_stats,
+            "exit_reason_stats": exit_reason_stats,
+            "session_stats": session_stats,
+            "daily_pnl": daily_pnl,
+            "insights": insights[:5],
+        }
+
     def _enrich_positions(self, bot: Dict[str, Any], prices: Dict[str, float]) -> List[Dict[str, Any]]:
         out = []
         for p in bot.get("positions", []):
@@ -2371,6 +2819,7 @@ class BotArenaService:
             equity, locked, unpnl = self._compute_bot_equity(bot, prices)
             self._update_drawdown(bot, equity)
             kpi = self._compute_kpi(bot, equity)
+            analytics = self._compute_analytics(bot, equity, kpi)
             eff_risk, step_label = self._compute_effective_risk_pct(bot)
 
             bots_payload[bot_id] = {
@@ -2391,6 +2840,7 @@ class BotArenaService:
                 "effective_risk_pct": eff_risk,
                 "step_label": step_label,
                 "kpi": kpi,
+                "analytics": analytics,
                 "positions": self._enrich_positions(bot, prices),
                 "journal": bot["journal"][:80],
                 "logs": bot["logs"][:40],
@@ -2415,6 +2865,12 @@ class BotArenaService:
                     "open_trades": kpi["open_trades"],
                     "max_drawdown_pct": kpi["max_drawdown_pct"],
                     "step_info": f"{step_label} ({eff_risk}%)",
+                    "expectancy": analytics["expectancy"],
+                    "sharpe_ratio": analytics["sharpe_ratio"],
+                    "health_score": analytics["health_score"],
+                    "grade": analytics["grade"],
+                    "avg_hold_min": analytics["avg_hold_min"],
+                    "total_fees": kpi["total_fees"],
                 }
             )
 
