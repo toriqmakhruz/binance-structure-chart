@@ -18,6 +18,12 @@ from ..analysis.sr_zone_engine import evaluate_sr_signal
 from ..analysis.rsi_quant_engine import evaluate_rsi_signal
 from ..analysis.apex_quantum_engine import evaluate_apex_quantum_signal, check_macro_news_kill_switch
 from ..analysis.smc_bot_engine import evaluate_smc_signal
+from ..analysis.hedge_quant_engines import (
+    evaluate_macro_turtle,
+    evaluate_vpvr_auction,
+    evaluate_market_neutral_basket,
+    evaluate_darwin_meta,
+)
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -678,6 +684,113 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_r_trigger": 1.2,
             "partial_tp_enabled": True,
             "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # 4 HEDGE-FUND QUANT BOTS (DARWIN META, TURTLE 1H/4H, MARKET-NEUTRAL, VPVR AMT)
+    # ==========================================================
+    "darwin_meta": {
+        "id": "darwin_meta",
+        "name": "Darwinian Meta-Allocator",
+        "badge": "DARWIN META",
+        "accent": "meta_gold",
+        "description": "Manajer Hedge Fund (Multi-Manager Pod): memantau live Leaderboard semua bot & otomatis menyalin konsensus Top-5 Bot terpanas dengan 3-Stage Exit.",
+        "strategy_type": "darwin_meta_allocator",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.65,
+            "daily_loss_limit_pct": 9.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.15,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "macro_turtle": {
+        "id": "macro_turtle",
+        "name": "Macro Swing Turtle (1h+4h)",
+        "badge": "TURTLE 1h",
+        "accent": "turtle_emerald",
+        "description": "CTA Trend Follower jangka menengah (irit fee!): Breakout Donchian 20-bar di 1h searah tren 4h + SL lebar anti-noise & 3-Stage Chandelier Trailing 1:5+.",
+        "strategy_type": "macro_swing_turtle",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "1h",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 8,
+            "max_concurrent_positions": 3,
+            "min_rr": 5.0,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 120,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.25,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "market_neutral": {
+        "id": "market_neutral",
+        "name": "Market-Neutral L/S Basket",
+        "badge": "NEUTRAL L/S",
+        "accent": "neutral_slate",
+        "description": "Hedge Fund Beta-Neutral: peringkat 8 koin berdasarkan momentum relatif, lalu buka LONG koin terkuat + SHORT koin terlemah serentak (nilai USD sama)!",
+        "strategy_type": "market_neutral_basket",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 8,
+            "max_concurrent_positions": 2,
+            "min_rr": 2.0,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 45,
+            "order_type": "MARKET",
+            "auto_be_enabled": False,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": False,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    "vpvr_auction": {
+        "id": "vpvr_auction",
+        "name": "VPVR Auction Market (AMT)",
+        "badge": "VPVR AMT",
+        "accent": "vpvr_teal",
+        "description": "Volume Profile 36-bin (POC/VAH/VAL/LVN): jalankan 80% Value Area Rotation Rule & LVN Vacuum Breakout di TF 15m + Partial TP 50%.",
+        "strategy_type": "vpvr_auction_market",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 2.0,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.85,
+            "daily_loss_limit_pct": 10.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
             "multiplier": 1.0,
             "max_steps": 1,
         },
@@ -2104,6 +2217,25 @@ class BotArenaService:
                 timeframe=str(cfg.get("timeframe", "15m")),
             )
 
+        elif stype == "macro_swing_turtle":
+            return evaluate_macro_turtle(
+                symbol=symbol,
+                candles_1h=candles,
+                candles_4h=htf_4h_candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+            )
+
+        elif stype == "vpvr_auction_market":
+            return evaluate_vpvr_auction(
+                symbol=symbol,
+                candles=candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+            )
+
         else:
             return None
 
@@ -2178,6 +2310,10 @@ class BotArenaService:
             "smc_institutional_master": "SMC 5-Layer",
             "smc_sweep_choch": "Sweep+CHoCH",
             "smc_bos_ote": "BOS+OTE LIMIT",
+            "darwin_meta_allocator": "Copy Top-5",
+            "macro_swing_turtle": "Turtle 1h+4h",
+            "market_neutral_basket": "Hedge L/S Pair",
+            "vpvr_auction_market": "VPVR POC/VA",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2236,7 +2372,7 @@ class BotArenaService:
             "smc_sweep_choch",
             "smc_bos_ote",
         )
-        needs_htf_4h = stype == "apex_quantum_sniper"
+        needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle")
         needs_xray = stype in (
             "whale_contrarian",
             "wall_bounce_limit",
@@ -2265,46 +2401,149 @@ class BotArenaService:
             except Exception as ks_err:
                 logger.debug(f"Macro news kill-switch check skipped: {ks_err}")
 
-        # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
-        candidate_signals: List[Tuple[str, float, Dict[str, Any]]] = []
-        for sym in watchlist:
-            if stype != "apex_quantum_sniper" and len(bot["positions"]) >= max_pos:
-                break
-            sym = str(sym).upper().strip()
-            if not sym or sym in open_syms:
-                continue
-            if self._cooldowns.get(bot_id, {}).get(sym, 0.0) > now:
-                continue
-
-            live_p = prices.get(sym, 0.0)
-            if live_p <= 0:
-                continue
-
-            candles = await _get_k(sym, tf)
-            if not candles:
-                continue
-
-            htf_candles = await _get_k(sym, "1h") if needs_htf_1h else None
-            htf_4h_candles = await _get_k(sym, "4h") if needs_htf_4h else None
-            xray = await self._get_shared_xray(sym) if needs_xray else None
-            f_info = funding_map.get(sym) if funding_map else None
-
-            sig = self._evaluate_signal(
-                bot_id,
-                bot,
-                sym,
-                candles,
-                live_p,
-                btc_candles=btc_candles,
-                htf_candles=htf_candles,
-                xray=xray,
-                funding_info=f_info,
-                htf_4h_candles=htf_4h_candles,
-                btc_1h_candles=btc_1h_candles,
+        # Special Engine A: Darwinian Meta-Allocator (copies Top-5 live Arena leaders)
+        if stype == "darwin_meta_allocator":
+            order_type = str(cfg.get("order_type", "MARKET")).upper()
+            rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+            meta_sigs = evaluate_darwin_meta(
+                all_bots=self.bots,
+                prices=prices,
+                open_syms=open_syms,
+                min_rr=float(cfg.get("min_rr", 1.65)),
+                rt_fee_rate=rt_fee_rate,
             )
-            if not sig:
-                continue
-            candidate_signals.append((sym, live_p, sig))
+            candidate_signals = [
+                (ms["symbol"], prices.get(ms["symbol"], ms["entry_price"]), ms)
+                for ms in meta_sigs
+                if self._cooldowns.get(bot_id, {}).get(ms["symbol"], 0.0) <= now
+            ]
+        # Special Engine B: Market-Neutral L/S Basket (opens equal-notional LONG Strongest + SHORT Weakest simultaneously)
+        elif stype == "market_neutral_basket":
+            candidate_signals = []
+            # Only open a fresh pair when bot currently has 0 open positions (keeps L/S dollar-balanced!)
+            if len(bot["positions"]) == 0:
+                candles_map: Dict[str, List[Any]] = {}
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    c_list = await _get_k(s_clean, tf)
+                    if c_list:
+                        candles_map[s_clean] = c_list
+                pair = evaluate_market_neutral_basket(
+                    candles_by_symbol=candles_map,
+                    prices=prices,
+                    min_rr=float(cfg.get("min_rr", 2.0)),
+                    rt_fee_rate=0.0010,
+                )
+                if pair:
+                    leg_long, leg_short = pair
+                    # Synchronize both legs with equal USD notional (~35% equity * leverage each, capped safely)
+                    leverage = max(1, int(cfg.get("leverage", 8)))
+                    free_cash = float(bot["wallet_usdt"])
+                    margin_per_leg = round(min(equity * 0.28, free_cash * 0.42), 2)
+                    notional_per_leg = margin_per_leg * leverage
+                    if margin_per_leg >= 10.0 and (margin_per_leg * 2.0) <= free_cash:
+                        for leg in (leg_long, leg_short):
+                            sym_l = leg["symbol"]
+                            lp = prices.get(sym_l, float(leg["entry_price"]))
+                            is_l = leg["direction"] == "LONG"
+                            exec_p = _round_price(lp * (1.00015 if is_l else 0.99985))
+                            qty_l = _round_qty(notional_per_leg / exec_p, exec_p)
+                            if qty_l <= 0:
+                                continue
+                            req_m = round((qty_l * exec_p) / leverage, 2)
+                            if req_m > float(bot["wallet_usdt"]):
+                                continue
+                            bot["wallet_usdt"] = round(float(bot["wallet_usdt"]) - req_m, 2)
+                            bot["daily_stats"]["trades_executed"] = int(bot["daily_stats"].get("trades_executed", 0)) + 1
+                            bot["positions"].append(
+                                {
+                                    "id": f"{bot_id}_{int(time.time()*1000)}_{uuid.uuid4().hex[:4]}",
+                                    "symbol": sym_l,
+                                    "side": leg["direction"],
+                                    "timeframe": tf,
+                                    "order_type": "MARKET",
+                                    "status": "FILLED",
+                                    "entry_price": exec_p,
+                                    "stop_loss": leg["stop_loss"],
+                                    "take_profit": leg["take_profit"],
+                                    "init_sl_dist": leg["sl_dist"],
+                                    "qty": qty_l,
+                                    "orig_qty": qty_l,
+                                    "margin": req_m,
+                                    "orig_margin": req_m,
+                                    "leverage": leverage,
+                                    "risk_pct": float(cfg.get("risk_per_trade_pct", 1.5)),
+                                    "step_label": leg["custom_step_label"],
+                                    "be_moved": False,
+                                    "partial_tp_done": False,
+                                    "partial_tp2_done": False,
+                                    "partial_realized_pnl": 0.0,
+                                    "partial_fee": 0.0,
+                                    "trailing_enabled": False,
+                                    "trailing_active": False,
+                                    "three_stage_exit": False,
+                                    "time_stop_seconds": int(leg.get("time_stop_seconds", 21600)),
+                                    "confidence_score": 0,
+                                    "reason": leg["reason"],
+                                    "opened_at": int(time.time()),
+                                    "opened_at_str": time.strftime("%Y-%m-%d %H:%M"),
+                                }
+                            )
+                            open_syms.add(sym_l)
+                            self._cooldowns.setdefault(bot_id, {})[sym_l] = now + int(cfg.get("cooldown_minutes", 45)) * 60
+                            acted += 1
+                            self._add_log(
+                                bot_id,
+                                "SUCCESS",
+                                f"⚖️ [{leg['custom_step_label']}] {leg['direction']} {qty_l} {sym_l} @ ${exec_p} (Notional ~${qty_l*exec_p:.0f} | SL ${leg['stop_loss']} | TP ${leg['take_profit']}) — {leg['reason']}",
+                                sym_l,
+                            )
+                        if acted > 0:
+                            self._save_state()
+                return acted
+        else:
+            # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
+            candidate_signals = []
+            for sym in watchlist:
+                if stype != "apex_quantum_sniper" and len(bot["positions"]) >= max_pos:
+                    break
+                sym = str(sym).upper().strip()
+                if not sym or sym in open_syms:
+                    continue
+                if self._cooldowns.get(bot_id, {}).get(sym, 0.0) > now:
+                    continue
+
+                live_p = prices.get(sym, 0.0)
+                if live_p <= 0:
+                    continue
+
+                candles = await _get_k(sym, tf)
+                if not candles:
+                    continue
+
+                htf_candles = await _get_k(sym, "1h") if needs_htf_1h else None
+                htf_4h_candles = await _get_k(sym, "4h") if needs_htf_4h else None
+                xray = await self._get_shared_xray(sym) if needs_xray else None
+                f_info = funding_map.get(sym) if funding_map else None
+
+                sig = self._evaluate_signal(
+                    bot_id,
+                    bot,
+                    sym,
+                    candles,
+                    live_p,
+                    btc_candles=btc_candles,
+                    htf_candles=htf_candles,
+                    xray=xray,
+                    funding_info=f_info,
+                    htf_4h_candles=htf_4h_candles,
+                    btc_1h_candles=btc_1h_candles,
+                )
+                if not sig:
+                    continue
+                candidate_signals.append((sym, live_p, sig))
 
         if stype == "apex_quantum_sniper" and len(candidate_signals) > 1:
             candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)

@@ -9,14 +9,14 @@ arena_router = APIRouter(prefix="/api/arena", tags=["bot-arena"])
 
 class ArenaBotConfigUpdate(BaseModel):
     enabled: Optional[bool] = None
-    timeframe: Optional[str] = Field(None, pattern="^(1m|3m|5m|15m)$")
+    timeframe: Optional[str] = Field(None, pattern="^(1m|3m|5m|15m|1h|4h)$")
     watchlist: Optional[List[str]] = None
     risk_per_trade_pct: Optional[float] = Field(None, ge=0.2, le=25.0)
     leverage: Optional[int] = Field(None, ge=1, le=50)
     max_concurrent_positions: Optional[int] = Field(None, ge=1, le=8)
     min_rr: Optional[float] = Field(None, ge=1.0, le=10.0)
     daily_loss_limit_pct: Optional[float] = Field(None, ge=1.0, le=50.0)
-    cooldown_minutes: Optional[int] = Field(None, ge=1, le=120)
+    cooldown_minutes: Optional[int] = Field(None, ge=1, le=240)
     order_type: Optional[str] = Field(None, pattern="^(MARKET|LIMIT)$")
     auto_be_enabled: Optional[bool] = None
     auto_be_r_trigger: Optional[float] = Field(None, ge=0.3, le=3.5)

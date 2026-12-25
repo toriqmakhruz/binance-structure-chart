@@ -870,7 +870,7 @@ export async function clearAutoBotJournal(): Promise<{ success: boolean; message
 
 export interface ArenaBotConfig {
   enabled: boolean
-  timeframe: '1m' | '3m' | '5m' | '15m'
+  timeframe: '1m' | '3m' | '5m' | '15m' | '1h' | '4h'
   watchlist: string[]
   risk_per_trade_pct: number
   leverage: number
@@ -1092,6 +1092,10 @@ export type ArenaAccent =
   | 'smc_emerald'
   | 'smc_violet'
   | 'smc_cyan'
+  | 'meta_gold'
+  | 'turtle_emerald'
+  | 'neutral_slate'
+  | 'vpvr_teal'
 
 export interface ArenaBotDetail {
   id: string

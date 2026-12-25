@@ -37,7 +37,11 @@ import {
   AlertTriangle,
   Crown,
   BarChart3,
-  Crosshair
+  Crosshair,
+  Award,
+  Mountain,
+  Scale,
+  BarChart2
 } from 'lucide-react'
 import {
   ArenaGlobalAnalyticsDashboard,
@@ -67,6 +71,10 @@ interface BotArenaWorkspaceProps {
 type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
+  'darwin_meta',
+  'macro_turtle',
+  'market_neutral',
+  'vpvr_auction',
   'apex_quantum',
   'smc_master',
   'smc_sweep_choch',
@@ -282,6 +290,34 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-cyan-500/20 via-sky-500/10 to-transparent',
     tabActive: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/70',
     icon: Layers
+  },
+  meta_gold: {
+    badge: 'bg-yellow-400/20 text-yellow-200 border-yellow-400/60',
+    border: 'border-yellow-400/50',
+    glow: 'from-yellow-500/20 via-amber-500/10 to-transparent',
+    tabActive: 'bg-yellow-400/20 text-yellow-200 border-yellow-400/70',
+    icon: Award
+  },
+  turtle_emerald: {
+    badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60',
+    border: 'border-emerald-400/50',
+    glow: 'from-emerald-500/20 via-green-500/10 to-transparent',
+    tabActive: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/70',
+    icon: Mountain
+  },
+  neutral_slate: {
+    badge: 'bg-sky-400/20 text-sky-200 border-sky-400/60',
+    border: 'border-sky-400/50',
+    glow: 'from-sky-500/20 via-indigo-500/10 to-transparent',
+    tabActive: 'bg-sky-400/20 text-sky-200 border-sky-400/70',
+    icon: Scale
+  },
+  vpvr_teal: {
+    badge: 'bg-teal-400/20 text-teal-200 border-teal-400/60',
+    border: 'border-teal-400/50',
+    glow: 'from-teal-500/20 via-cyan-500/10 to-transparent',
+    tabActive: 'bg-teal-400/20 text-teal-200 border-teal-400/70',
+    icon: BarChart2
   }
 }
 
@@ -1072,6 +1108,8 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                     <option value="3m">3m (Turbo)</option>
                     <option value="5m">5m (Scalp Ideal)</option>
                     <option value="15m">15m (Stabil)</option>
+                    <option value="1h">1h (Macro Swing)</option>
+                    <option value="4h">4h (Position Swing)</option>
                   </select>
                 </label>
 
@@ -1106,7 +1144,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                     type="number"
                     step="0.05"
                     min="1.0"
-                    max="6.0"
+                    max="10.0"
                     value={form.min_rr}
                     onChange={(e) => setForm({ ...form, min_rr: Number(e.target.value) })}
                     className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
@@ -1142,7 +1180,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                   <input
                     type="number"
                     min="1"
-                    max="120"
+                    max="240"
                     value={form.cooldown_minutes}
                     onChange={(e) => setForm({ ...form, cooldown_minutes: Number(e.target.value) })}
                     className="w-full bg-[#0d1118] border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
@@ -1274,7 +1312,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Bot Arena Control Center — {(data?.leaderboard?.length || 25)} Bot Independen
+                Bot Arena Control Center — {(data?.leaderboard?.length || 29)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1317,7 +1355,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 25})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 29})</span>
         </button>
 
         <button
