@@ -34,7 +34,8 @@ import {
   BookOpen,
   XCircle,
   TrendingUp,
-  AlertTriangle
+  AlertTriangle,
+  Crown
 } from 'lucide-react'
 import {
   ArenaOverviewResponse,
@@ -61,6 +62,7 @@ interface BotArenaWorkspaceProps {
 type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
+  'apex_quantum',
   'turbo_scalp',
   'snowball',
   'martingale',
@@ -244,6 +246,13 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-yellow-400/10 to-transparent',
     tabActive: 'bg-yellow-400/15 text-yellow-200 border-yellow-400/50',
     icon: Sparkles
+  },
+  quantum_gold: {
+    badge: 'bg-amber-400/20 text-amber-200 border-amber-400/60',
+    border: 'border-amber-400/50',
+    glow: 'from-amber-500/20 via-emerald-500/10 to-transparent',
+    tabActive: 'bg-amber-400/20 text-amber-200 border-amber-400/70',
+    icon: Crown
   }
 }
 
@@ -1207,7 +1216,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 22)} Bot Independen
+                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 23)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1250,7 +1259,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 22})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 23})</span>
         </button>
 
         {ARENA_BOT_ORDER.map((id) => {

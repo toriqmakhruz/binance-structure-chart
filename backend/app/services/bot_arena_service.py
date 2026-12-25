@@ -14,8 +14,10 @@ from ..config import settings
 from .binance_service import binance_service
 from .auto_bot_service import auto_bot_service
 from .market_xray_service import market_xray_service
+from .news_service import news_service
 from ..analysis.sr_zone_engine import evaluate_sr_signal
 from ..analysis.rsi_quant_engine import evaluate_rsi_signal
+from ..analysis.apex_quantum_engine import evaluate_apex_quantum_signal, check_macro_news_kill_switch
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -576,6 +578,32 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "max_steps": 1,
         },
     },
+    "apex_quantum": {
+        "id": "apex_quantum",
+        "name": "APEX Quantum Sniper (6-Layer)",
+        "badge": "QUANTUM 5m",
+        "accent": "quantum_gold",
+        "description": "Bot Quant 6-Lapis: Macro News Kill-Switch + 3-TF Trend (4h+1h+5m) + Pullback Value Zone + Spot/Futures CVD + Dynamic Confidence Sizing (Score >=75) + 3-Stage Exit & Time-Stop.",
+        "strategy_type": "apex_quantum_sniper",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "5m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "BNBUSDT"],
+            "risk_per_trade_pct": 1.25,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.8,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 15,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.1,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.1,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
 }
 
 
@@ -984,17 +1012,28 @@ class BotArenaService:
         bot["positions"] = [p for p in bot["positions"] if p["id"] != pos["id"]]
         self._add_log(bot["id"], "INFO", f"🧹 LIMIT {pos['side']} {pos['symbol']} dibatalkan ({reason}). Margin ${margin:.2f} dikembalikan.", pos["symbol"])
 
-    def _execute_partial_tp(self, bot: Dict[str, Any], pos: Dict[str, Any], cur_p: float, r_level: float) -> float:
-        """Close 50% of active position at partial TP, bank real profit + fees, and move remaining SL to BE+ (+0.16%)."""
+    def _execute_partial_tp(
+        self,
+        bot: Dict[str, Any],
+        pos: Dict[str, Any],
+        cur_p: float,
+        r_level: float,
+        close_fraction: float = 0.5,
+        stage_label: str = "Partial TP 50%",
+        new_sl_override: Optional[float] = None,
+        mark_stage2: bool = False,
+    ) -> float:
+        """Close a fraction of active position at partial TP, bank real profit + fees, and move remaining SL."""
         ep = float(pos["entry_price"])
         qty = float(pos["qty"])
         margin = float(pos["margin"])
         is_long = pos["side"] == "LONG"
         order_type = str(pos.get("order_type", "MARKET")).upper()
 
-        close_qty = qty * 0.5
+        frac = max(0.1, min(0.85, float(close_fraction)))
+        close_qty = qty * frac
         rem_qty = qty - close_qty
-        close_margin = margin * 0.5
+        close_margin = margin * frac
         rem_margin = round(margin - close_margin, 2)
 
         diff = (cur_p - ep) if is_long else (ep - cur_p)
@@ -1008,19 +1047,27 @@ class BotArenaService:
 
         pos["qty"] = _round_qty(rem_qty, ep) if _round_qty(rem_qty, ep) > 0 else round(rem_qty, 6)
         pos["margin"] = rem_margin
-        pos["partial_tp_done"] = True
+        if mark_stage2:
+            pos["partial_tp2_done"] = True
+        else:
+            pos["partial_tp_done"] = True
         pos["partial_realized_pnl"] = round(float(pos.get("partial_realized_pnl", 0.0)) + net_part, 2)
         pos["partial_fee"] = round(float(pos.get("partial_fee", 0.0)) + fee, 4)
 
-        # Move remaining 50% SL to safe BE+ (+0.16%)
-        be_p = _round_price(ep * 1.0016 if is_long else ep * 0.9984)
-        pos["stop_loss"] = be_p
+        if new_sl_override is not None:
+            new_sl = _round_price(new_sl_override)
+            if (is_long and new_sl > float(pos["stop_loss"])) or (not is_long and new_sl < float(pos["stop_loss"])):
+                pos["stop_loss"] = new_sl
+        else:
+            be_buf = 1.0018 if pos.get("three_stage_exit") else 1.0016
+            be_p = _round_price(ep * be_buf if is_long else ep * (2.0 - be_buf))
+            pos["stop_loss"] = be_p
         pos["be_moved"] = True
 
         self._add_log(
             bot["id"],
             "SUCCESS",
-            f"💰 Partial TP 50% {pos['symbol']} @ ${cur_p} (+{r_level:.2f}R) -> Amankan +${net_part:.2f}! Sisa 50% SL+ di ${be_p}.",
+            f"💰 {stage_label} {pos['symbol']} @ ${cur_p} (+{r_level:.2f}R) -> Amankan +${net_part:.2f}! Sisa SL di ${pos['stop_loss']}.",
             pos["symbol"],
         )
         return net_part
@@ -1055,7 +1102,12 @@ class BotArenaService:
         orig_margin = float(pos.get("orig_margin", margin) or margin)
         roe_pct = round((total_net_pnl / orig_margin) * 100.0, 2) if orig_margin > 0 else 0.0
 
-        final_reason = f"{reason} (+Partial 50%)" if pos.get("partial_tp_done") else reason
+        if pos.get("partial_tp2_done"):
+            final_reason = f"{reason} (+3-Stage TP1&TP2)"
+        elif pos.get("partial_tp_done"):
+            final_reason = f"{reason} (+Partial {'45%' if pos.get('three_stage_exit') else '50%'})"
+        else:
+            final_reason = reason
         outcome = "WIN" if total_net_pnl > 0 else ("LOSS" if total_net_pnl < 0 else "BE")
 
         record = {
@@ -1155,6 +1207,36 @@ class BotArenaService:
                         f"🎲 SL {pos['symbol']} (${total_net_pnl:.2f}). Martingale naik ke Step {st['current_step']}/{max_steps} ({cfg.get('multiplier', 1.8)}x).",
                         pos["symbol"],
                     )
+        elif stype == "apex_quantum_sniper":
+            if outcome == "WIN":
+                st["current_streak"] = int(st.get("current_streak", 0)) + 1
+                st["best_streak"] = max(int(st.get("best_streak", 0)), st["current_streak"])
+                was_throttled = int(st.get("consecutive_losses", 0)) >= 2
+                st["consecutive_losses"] = 0
+                extra = " (Rem Drawdown dilepas -> Risk normal 1.0x)" if was_throttled else ""
+                self._add_log(
+                    bot["id"],
+                    "SUCCESS",
+                    f"✅ {final_reason} {pos['symbol']} {pos['side']} (+${total_net_pnl:.2f} | ROE {roe_pct:+.1f}%){extra}.",
+                    pos["symbol"],
+                )
+            elif outcome == "LOSS":
+                st["current_streak"] = 0
+                st["consecutive_losses"] = int(st.get("consecutive_losses", 0)) + 1
+                throttle_note = " — 🛡️ Rem Drawdown AKTIF (Risk 0.5x)" if st["consecutive_losses"] >= 2 else ""
+                self._add_log(
+                    bot["id"],
+                    "WARN",
+                    f"⚠️ {final_reason} {pos['symbol']} {pos['side']} (${total_net_pnl:+.2f} | ROE {roe_pct:+.1f}%){throttle_note}.",
+                    pos["symbol"],
+                )
+            else:
+                self._add_log(
+                    bot["id"],
+                    "INFO",
+                    f"⚖️ {final_reason} {pos['symbol']} {pos['side']} (${total_net_pnl:+.2f}).",
+                    pos["symbol"],
+                )
         else:
             if outcome == "WIN":
                 st["current_streak"] = int(st.get("current_streak", 0)) + 1
@@ -1257,11 +1339,42 @@ class BotArenaService:
                 init_risk_dist = float(pos.get("init_sl_dist", abs(ep - sl)))
                 prog = (cur_p - ep) if is_long else (ep - cur_p)
 
-                # 4. Partial Take Profit 50% (locks real profit BEFORE moving SL to BE+!)
+                # 4. Partial Take Profit (Stage 1: 45% for 3-Stage Quantum, 50% for standard bots)
                 if cfg.get("partial_tp_enabled") and not pos.get("partial_tp_done") and init_risk_dist > 0:
                     p_r = float(cfg.get("partial_tp_r", 1.2))
                     if prog >= init_risk_dist * p_r:
-                        self._execute_partial_tp(bot, pos, cur_p, p_r)
+                        if pos.get("three_stage_exit"):
+                            self._execute_partial_tp(bot, pos, cur_p, p_r, close_fraction=0.45, stage_label="TP1 Stage-1 (45%)")
+                        else:
+                            self._execute_partial_tp(bot, pos, cur_p, p_r)
+                        changed = True
+                        continue
+
+                # 4B. 3-Stage Exit Stage 2 (Close ~30% original = 54.5% remaining at +2.1R & lock SL at +1.0R!)
+                if pos.get("three_stage_exit") and pos.get("partial_tp_done") and not pos.get("partial_tp2_done") and init_risk_dist > 0:
+                    if prog >= init_risk_dist * 2.1:
+                        lock_sl = (ep + init_risk_dist * 1.0) if is_long else (ep - init_risk_dist * 1.0)
+                        self._execute_partial_tp(
+                            bot,
+                            pos,
+                            cur_p,
+                            2.1,
+                            close_fraction=0.545,
+                            stage_label="TP2 Stage-2 (30%)",
+                            new_sl_override=lock_sl,
+                            mark_stage2=True,
+                        )
+                        changed = True
+                        continue
+
+                # 4C. Time-Stop (Anti-Stagnant Exit for flat positions after N candles without hitting TP1)
+                ts_sec = int(pos.get("time_stop_seconds", 0) or 0)
+                if ts_sec > 0 and not pos.get("partial_tp_done") and init_risk_dist > 0:
+                    elapsed_sec = int(time.time()) - int(pos.get("opened_at", 0) or 0)
+                    prog_r = prog / init_risk_dist
+                    if elapsed_sec >= ts_sec and -0.25 <= prog_r <= 0.35:
+                        self._close_position(bot, pos, cur_p, "Time-Stop Stagnant")
+                        closed_total += 1
                         changed = True
                         continue
 
@@ -1280,9 +1393,10 @@ class BotArenaService:
                             sym,
                         )
 
-                # 6. Dynamic Trailing Stop Runner (Volatility Squeeze Runner)
+                # 6. Dynamic Trailing Stop Runner (Volatility Squeeze & APEX Quantum Runner)
                 if pos.get("trailing_enabled") and init_risk_dist > 0 and prog >= init_risk_dist * 1.6:
-                    trail_dist = init_risk_dist * 1.25
+                    trail_mult = 1.0 if pos.get("three_stage_exit") else 1.25
+                    trail_dist = init_risk_dist * trail_mult
                     cand_sl = _round_price((cur_p - trail_dist) if is_long else (cur_p + trail_dist))
                     improved = (
                         (is_long and cand_sl > float(pos["stop_loss"]) * 1.0015)
@@ -1318,6 +1432,8 @@ class BotArenaService:
         htf_candles: Optional[List[Any]] = None,
         xray: Optional[Dict[str, Any]] = None,
         funding_info: Optional[Dict[str, float]] = None,
+        htf_4h_candles: Optional[List[Any]] = None,
+        btc_1h_candles: Optional[List[Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Dispatch signal evaluation across all 14 distinct trading models."""
         if len(candles) < 35 or live_price <= 0:
@@ -1856,6 +1972,25 @@ class BotArenaService:
                 rt_fee_rate=rt_fee_rate,
             )
 
+        # -----------------------------------------------------
+        # MODEL 22: APEX Quantum Sniper (6-Layer Institutional Quant Pipeline)
+        # -----------------------------------------------------
+        elif stype == "apex_quantum_sniper":
+            return evaluate_apex_quantum_signal(
+                symbol=symbol,
+                ltf_candles=candles,
+                htf_1h_candles=htf_candles or [],
+                htf_4h_candles=htf_4h_candles,
+                btc_ltf_candles=btc_candles,
+                btc_1h_candles=btc_1h_candles,
+                live_price=live_price,
+                min_rr=min_rr,
+                rt_fee_rate=rt_fee_rate,
+                xray=xray,
+                funding_info=funding_info,
+                timeframe=str(cfg.get("timeframe", "5m")),
+            )
+
         else:
             return None
 
@@ -1903,6 +2038,11 @@ class BotArenaService:
         if stype == "martingale_recovery":
             eff = min(20.0, base_risk * (mult ** (cur_step - 1)))
             return round(eff, 2), f"Martingale {cur_step}/{max_steps}"
+        if stype == "apex_quantum_sniper":
+            consec_losses = int(st.get("consecutive_losses", 0))
+            if consec_losses >= 2:
+                return round(max(0.3, base_risk * 0.5), 2), f"Quantum Rem 0.5x ({consec_losses}L)"
+            return round(base_risk, 2), "Quantum 6-Layer"
         label_map = {
             "volatility_squeeze_trailing": "Trailing+P50",
             "wall_bounce_limit": "LIMIT Maker",
@@ -1964,7 +2104,8 @@ class BotArenaService:
                 logger.debug(f"Arena kline fetch failed for {s} {interval}: {e}")
                 return None
 
-        btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee") else None
+        btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee", "apex_quantum_sniper") else None
+        btc_1h_candles = await _get_k("BTCUSDT", "1h") if stype == "apex_quantum_sniper" else None
         needs_htf_1h = stype in (
             "mtf_pullback_sniper",
             "ensemble_committee",
@@ -1974,12 +2115,30 @@ class BotArenaService:
             "rsi_quant_master",
             "rsi_divergence_only",
             "rsi_range_shift_only",
+            "apex_quantum_sniper",
         )
-        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest")
-        funding_map = await self._get_funding_batch() if stype == "extreme_funding_harvester" else {}
+        needs_htf_4h = stype == "apex_quantum_sniper"
+        needs_xray = stype in ("whale_contrarian", "wall_bounce_limit", "ensemble_committee", "sr_master_combined", "sr_zone_bounce", "sr_flip_retest", "apex_quantum_sniper")
+        funding_map = await self._get_funding_batch() if stype in ("extreme_funding_harvester", "apex_quantum_sniper") else {}
 
+        # Layer 1 Macro News Kill-Switch for APEX Quantum Sniper
+        if stype == "apex_quantum_sniper":
+            try:
+                news_hub = await news_service.get_news_hub(force_refresh=False)
+                ks_reason = check_macro_news_kill_switch((news_hub or {}).get("macro_calendar"))
+                if ks_reason:
+                    last_ks_log = float(bot.get("strategy_state", {}).get("last_ks_log_ts", 0.0))
+                    if now - last_ks_log >= 600:
+                        bot["strategy_state"]["last_ks_log_ts"] = now
+                        self._add_log(bot_id, "WARN", f"🛑 {ks_reason} — Scan dijeda sementara demi keamanan SL.", "MACRO")
+                    return 0
+            except Exception as ks_err:
+                logger.debug(f"Macro news kill-switch check skipped: {ks_err}")
+
+        # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
+        candidate_signals: List[Tuple[str, float, Dict[str, Any]]] = []
         for sym in watchlist:
-            if len(bot["positions"]) >= max_pos:
+            if stype != "apex_quantum_sniper" and len(bot["positions"]) >= max_pos:
                 break
             sym = str(sym).upper().strip()
             if not sym or sym in open_syms:
@@ -1996,6 +2155,7 @@ class BotArenaService:
                 continue
 
             htf_candles = await _get_k(sym, "1h") if needs_htf_1h else None
+            htf_4h_candles = await _get_k(sym, "4h") if needs_htf_4h else None
             xray = await self._get_shared_xray(sym) if needs_xray else None
             f_info = funding_map.get(sym) if funding_map else None
 
@@ -2009,11 +2169,25 @@ class BotArenaService:
                 htf_candles=htf_candles,
                 xray=xray,
                 funding_info=f_info,
+                htf_4h_candles=htf_4h_candles,
+                btc_1h_candles=btc_1h_candles,
             )
             if not sig:
                 continue
+            candidate_signals.append((sym, live_p, sig))
+
+        if stype == "apex_quantum_sniper" and len(candidate_signals) > 1:
+            candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+
+        for sym, live_p, sig in candidate_signals:
+            if len(bot["positions"]) >= max_pos:
+                break
+            if sym in open_syms:
+                continue
 
             eff_risk_pct, step_label = self._compute_effective_risk_pct(bot)
+            if sig.get("risk_tier_multiplier"):
+                eff_risk_pct = round(min(5.0, eff_risk_pct * float(sig["risk_tier_multiplier"])), 2)
             if sig.get("custom_step_label"):
                 step_label = str(sig["custom_step_label"])
 
@@ -2077,10 +2251,14 @@ class BotArenaService:
                 "step_label": step_label,
                 "be_moved": False,
                 "partial_tp_done": False,
+                "partial_tp2_done": False,
                 "partial_realized_pnl": 0.0,
                 "partial_fee": 0.0,
                 "trailing_enabled": bool(sig.get("trailing_enabled", False)),
                 "trailing_active": False,
+                "three_stage_exit": bool(sig.get("three_stage_exit", False)),
+                "time_stop_seconds": int(sig.get("time_stop_seconds", 0) or 0),
+                "confidence_score": int(sig.get("confidence_score", 0) or 0),
                 "reason": sig["reason"],
                 "opened_at": int(time.time()),
                 "opened_at_str": time.strftime("%Y-%m-%d %H:%M"),
