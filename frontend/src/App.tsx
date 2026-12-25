@@ -5,7 +5,6 @@ import { ChartContainer } from './components/Chart/ChartContainer'
 import { RightSidebar } from './components/HUD/RightSidebar'
 import { SettingsDrawer } from './components/Settings/SettingsDrawer'
 import { TelegramAlertModal } from './components/Settings/TelegramAlertModal'
-import { AutoBotModal } from './components/Trade/AutoBotModal'
 import { BotArenaWorkspace } from './components/Trade/BotArenaWorkspace'
 import { AutoFibModal } from './components/Settings/AutoFibModal'
 import { VpvrModal } from './components/Settings/VpvrModal'
@@ -20,7 +19,6 @@ import { ToastNotification, ToastData } from './components/UI/ToastNotification'
 import { ErrorBoundary } from './components/UI/ErrorBoundary'
 import {
   fetchAnalysis,
-  fetchAutoBotStatus,
   fetchOpenPositions,
   fetchOpenOrders,
   fetchServerCredentials,
@@ -223,15 +221,7 @@ export function App() {
   const [isSymbolModalOpen, setIsSymbolModalOpen] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false)
-  const [isAutoBotModalOpen, setIsAutoBotModalOpen] = useState(false)
-  const [isAutoBotActive, setIsAutoBotActive] = useState(false)
   const [chartOpenPositions, setChartOpenPositions] = useState<(TradePositionItem & { accountMode?: 'demo' | 'live' })[]>([])
-
-  useEffect(() => {
-    fetchAutoBotStatus()
-      .then((res) => setIsAutoBotActive(Boolean(res?.config?.enabled)))
-      .catch(() => {})
-  }, [])
   const [isTelegramActive, setIsTelegramActive] = useState(false)
 
   const checkTelegramStatus = useCallback(() => {
@@ -1375,8 +1365,6 @@ export function App() {
         onToggleDashboard={() => setIsDashboardDrawerOpen((prev) => !prev)}
         isTelegramActive={isTelegramActive}
         onOpenTelegram={() => setIsTelegramModalOpen(true)}
-        isAutoBotActive={isAutoBotActive}
-        onOpenAutoBot={() => setIsAutoBotModalOpen(true)}
         isCloudSyncing={isCloudSyncing}
         onCloudSync={handleManualCloudSync}
         onOpenSettings={() => setIsSettingsOpen(true)}
@@ -1469,7 +1457,6 @@ export function App() {
                   handleSelectSymbol(sym)
                   setActiveWorkspace('chart')
                 }}
-                onOpenMainBot={() => setIsAutoBotModalOpen(true)}
               />
             </ErrorBoundary>
           )}
@@ -1542,17 +1529,6 @@ export function App() {
         onSaved={checkTelegramStatus}
       />
 
-      {/* Auto-Trading Confluence Bot Control Center */}
-      <AutoBotModal
-        isOpen={isAutoBotModalOpen}
-        onClose={() => setIsAutoBotModalOpen(false)}
-        onStatusChange={(enabled) => setIsAutoBotActive(enabled)}
-        onTradeExecuted={() => setTradeRefreshSeq((prev) => prev + 1)}
-        onSelectSymbol={(sym) => {
-          handleSelectSymbol(sym)
-          setIsAutoBotModalOpen(false)
-        }}
-      />
       {/* Settings Drawer */}
       <SettingsDrawer
         isOpen={isSettingsOpen}

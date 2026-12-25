@@ -27,8 +27,7 @@ import {
   BookOpen,
   Database,
   Newspaper,
-  Bot,
-  Trophy
+  Bot
 } from 'lucide-react'
 import { DrawingToolType, SetupMode } from '../../types/analysis'
 import {
@@ -101,8 +100,6 @@ export interface LeftSidebarProps {
   activeWorkspace?: 'chart' | 'news' | 'arena'
   onToggleNewsWorkspace?: () => void
   onToggleArenaWorkspace?: () => void
-  isAutoBotActive?: boolean
-  onOpenAutoBot?: () => void
 }
 
 interface LineToolItem {
@@ -193,9 +190,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onOpenLiquidityMatrix,
   activeWorkspace = 'chart',
   onToggleNewsWorkspace,
-  onToggleArenaWorkspace,
-  isAutoBotActive = false,
-  onOpenAutoBot
+  onToggleArenaWorkspace
 }) => {
   const [activeFlyout, setActiveFlyout] = useState<ActiveFlyout>('none')
   const [selectedLineTool, setSelectedLineTool] = useState<DrawingToolType>('trendline')
@@ -989,33 +984,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </button>
         )}
 
-        {/* Auto-Trading Bot Control Center */}
-        {onOpenAutoBot && (
-          <button
-            type="button"
-            title="Auto-Trading Bot Utama (15m)"
-            onClick={onOpenAutoBot}
-            className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
-              isAutoBotActive
-                ? 'text-emerald-400 bg-emerald-500/15 border border-emerald-500/40'
-                : 'text-slate-400 hover:text-amber-400 hover:bg-[#1a202c]'
-            }`}
-          >
-            <Bot className="w-4 h-4" />
-            {isAutoBotActive && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse ring-2 ring-[#111620]" />
-            )}
-            <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-              Auto-Bot Utama 15m {isAutoBotActive ? '(RUNNING)' : '(Standby)'}
-            </div>
-          </button>
-        )}
-
-        {/* Multi-Bot Scalping Arena Workspace */}
+        {/* Unified Bot Arena Control Center */}
         {onToggleArenaWorkspace && (
           <button
             type="button"
-            title="Arena Multi-Bot TF Kecil (Leaderboard & Dashboard Terpisah)"
+            title="Bot Arena Control Center (Semua Bot & Leaderboard)"
             onClick={onToggleArenaWorkspace}
             className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
               activeWorkspace === 'arena'
@@ -1023,11 +996,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 : 'text-amber-400/90 hover:text-amber-300 hover:bg-[#1a202c]'
             }`}
           >
-            <Trophy className="w-4 h-4" />
+            <Bot className="w-4 h-4" />
             <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
               {activeWorkspace === 'arena'
                 ? 'Kembali ke Chart Trading'
-                : 'Arena Multi-Bot TF Kecil (Turbo, Snowball, Martingale)'}
+                : 'Bot Arena Control Center — Semua Bot & Leaderboard'}
             </div>
           </button>
         )}

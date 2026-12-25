@@ -56,7 +56,6 @@ import { formatPrice } from '../../utils/formatters'
 interface BotArenaWorkspaceProps {
   onBackToChart: () => void
   onSelectSymbol: (symbol: string) => void
-  onOpenMainBot: () => void
 }
 
 type ArenaTabId = string
@@ -258,8 +257,7 @@ const ACCENT_MAP: Record<ArenaAccent, {
 
 export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   onBackToChart,
-  onSelectSymbol,
-  onOpenMainBot
+  onSelectSymbol
 }) => {
   const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
   const [subView, setSubView] = useState<'overview' | 'settings' | 'journal'>('overview')
@@ -434,10 +432,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             return (
               <div
                 key={r.id}
-                onClick={() => {
-                  if (r.is_main_bot) onOpenMainBot()
-                  else setActiveTab(r.id as ArenaTabId)
-                }}
+                onClick={() => setActiveTab(r.id as ArenaTabId)}
                 className={`cursor-pointer rounded-xl bg-gradient-to-br ${theme.glow} bg-[#131823] border ${theme.border} p-4 hover:brightness-110 transition-all relative overflow-hidden`}
               >
                 <div className="flex items-start justify-between gap-2 mb-3">
@@ -559,23 +554,13 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                       <td className="px-4 py-3 text-right text-amber-300">{r.profit_factor.toFixed(2)}</td>
                       <td className="px-4 py-3 text-right text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</td>
                       <td className="px-4 py-3 text-right">
-                        {r.is_main_bot ? (
-                          <button
-                            type="button"
-                            onClick={onOpenMainBot}
-                            className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-300 text-[11px] font-sans font-bold cursor-pointer"
-                          >
-                            Buka Bot 15m
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab(r.id as ArenaTabId)}
-                            className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 text-[11px] font-sans font-bold cursor-pointer"
-                          >
-                            Dashboard →
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab(r.id as ArenaTabId)}
+                          className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 text-[11px] font-sans font-bold cursor-pointer"
+                        >
+                          Dashboard →
+                        </button>
                       </td>
                     </tr>
                   )
@@ -1226,7 +1211,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Multi-Bot Quant & Scalping Arena — Uji Performa {(data?.leaderboard?.length || 23)} Bot Independen
+                Bot Arena Control Center — {(data?.leaderboard?.length || 22)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1269,7 +1254,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 23})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 22})</span>
         </button>
 
         {ARENA_BOT_ORDER.map((id) => {
@@ -1301,15 +1286,6 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             </button>
           )
         })}
-
-        <button
-          type="button"
-          onClick={onOpenMainBot}
-          className="ml-auto flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold border bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border-emerald-500/35 whitespace-nowrap cursor-pointer"
-        >
-          <Shield className="w-3.5 h-3.5" />
-          <span>Bot Utama 15m</span>
-        </button>
       </div>
 
       {/* Notice Toast Bar */}

@@ -12,7 +12,6 @@ import httpx
 
 from ..config import settings
 from .binance_service import binance_service
-from .auto_bot_service import auto_bot_service
 from .market_xray_service import market_xray_service
 from .news_service import news_service
 from ..analysis.sr_zone_engine import evaluate_sr_signal
@@ -2360,47 +2359,14 @@ class BotArenaService:
         return out
 
     async def get_overview(self) -> Dict[str, Any]:
-        """Return full Arena state + 15-Bot Head-to-Head Leaderboard including Main Bot (Pro-Shield 15m)."""
+        """Return full Arena state + Head-to-Head Leaderboard for all unified Arena Bots."""
         await self.monitor_positions()
         prices = await self._get_live_prices()
 
         bots_payload: Dict[str, Any] = {}
         leaderboard: List[Dict[str, Any]] = []
 
-        # 1. Include Main Bot (Pro-Shield 15m)
-        try:
-            main_status = await auto_bot_service.get_status_with_positions()
-            main_journal = await auto_bot_service.get_bot_journal()
-            m_kpi = main_journal.get("kpi", {})
-            m_eq = float(main_status.get("account_equity", 500.0) or 500.0)
-            m_init = 500.0
-            m_net = float(m_kpi.get("net_pnl", 0.0) or 0.0)
-            m_roi = round(((m_eq - m_init) / m_init) * 100.0, 2)
-            leaderboard.append(
-                {
-                    "id": "pro_shield_15m",
-                    "name": "Pro-Shield SMC (Bot Utama)",
-                    "badge": f"UTAMA {main_status['config'].get('timeframe', '15m')}",
-                    "accent": "emerald",
-                    "is_main_bot": True,
-                    "enabled": bool(main_status["config"].get("enabled")),
-                    "timeframe": main_status["config"].get("timeframe", "15m"),
-                    "equity": round(m_eq, 2),
-                    "initial_balance": round(m_init, 2),
-                    "roi_pct": m_roi,
-                    "net_pnl": round(m_net, 2),
-                    "win_rate_pct": float(m_kpi.get("win_rate_pct", 0.0) or 0.0),
-                    "profit_factor": float(m_kpi.get("profit_factor", 0.0) or 0.0),
-                    "total_trades": int(m_kpi.get("closed_trades", 0) or 0),
-                    "open_trades": int(m_kpi.get("open_trades", 0) or 0),
-                    "max_drawdown_pct": 0.0,
-                    "step_info": f"Risk {main_status['config'].get('risk_per_trade_pct', 1.0)}%",
-                }
-            )
-        except Exception as e:
-            logger.debug(f"Failed adding main bot to leaderboard: {e}")
-
-        # 2. Add all 14 Arena Bots
+        # Build leaderboard strictly from unified Arena Bots
         for bot_id, bot in self.bots.items():
             equity, locked, unpnl = self._compute_bot_equity(bot, prices)
             self._update_drawdown(bot, equity)
