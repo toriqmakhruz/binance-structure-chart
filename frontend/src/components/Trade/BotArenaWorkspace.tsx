@@ -48,6 +48,7 @@ import {
   ArenaGlobalAnalyticsDashboard,
   BotDetailAnalyticsView
 } from './BotArenaAnalytics'
+import { BattleArenaStage } from './BattleArenaStage'
 import {
   ArenaOverviewResponse,
   ArenaBotDetail,
@@ -335,6 +336,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   onSelectSymbol
 }) => {
   const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
+  const [showColosseum, setShowColosseum] = useState<boolean>(true)
   const [subView, setSubView] = useState<'overview' | 'analytics' | 'settings' | 'journal'>('overview')
   const [analyticsBotId, setAnalyticsBotId] = useState<string | null>(null)
   const [data, setData] = useState<ArenaOverviewResponse | null>(null)
@@ -499,7 +501,47 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
     const top4 = rows.slice(0, 4)
     return (
       <div className="space-y-4">
-        {/* Top 4 Leaders Banner */}
+        {/* Visual Mode Switcher */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-mono text-slate-400">
+            Visualisasi Pertarungan Real-Time ({rows.length} Bot Aktif)
+          </div>
+          <div className="flex items-center space-x-1.5 bg-[#12161f] border border-[#253044] rounded-lg p-1 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setShowColosseum(true)}
+              className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                showColosseum
+                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              ⚔️ Colosseum Battle Arena
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowColosseum(false)}
+              className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
+                !showColosseum
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              📋 Kartu Ringkas
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive Battle Colosseum Stage OR Compact Top 4 Cards */}
+        {showColosseum && data ? (
+          <BattleArenaStage
+            data={data}
+            busy={busy}
+            onOpenBot={(botId) => setActiveTab(botId as ArenaTabId)}
+            onScanBot={handleScanSingle}
+            onSelectSymbol={onSelectSymbol}
+          />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           {top4.map((r) => {
             const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
@@ -564,6 +606,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             )
           })}
         </div>
+        )}
 
         {/* Full Head-to-Head Ranking Table */}
         <div className="bg-[#12161f] border border-[#253044] rounded-xl overflow-hidden">
