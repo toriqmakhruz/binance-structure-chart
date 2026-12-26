@@ -24,6 +24,10 @@ from ..analysis.hedge_quant_engines import (
     evaluate_market_neutral_basket,
     evaluate_darwin_meta,
 )
+from ..analysis.omega_quant_engine import (
+    evaluate_omega_quant,
+    omega_brain,
+)
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -795,6 +799,35 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "max_steps": 1,
         },
     },
+    # ==========================================================
+    # BOT #30 FLAGSHIP: OMEGA SELF-LEARNING QUANT (ONLINE-ML + KELLY + CORRELATION GUARD)
+    # ==========================================================
+    "omega_quant": {
+        "id": "omega_quant",
+        "name": "OMEGA Self-Learning Quant AI",
+        "badge": "OMEGA AI",
+        "accent": "omega_neon",
+        "description": "Flagship Online-ML Quant (hasil forensik 553 trade): 5 Alpha adaptif yang belajar mandiri tiap trade + Auto-Throttle koin boncos + Simulasi EV>0 + Pearson Correlation Guard + Quarter-Kelly + Partial TP 50%.",
+        "strategy_type": "omega_self_learning",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "DOGEUSDT"],
+            "risk_per_trade_pct": 1.8,
+            "leverage": 12,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 8.0,
+            "cooldown_minutes": 25,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
 }
 
 
@@ -1468,6 +1501,19 @@ class BotArenaService:
                     f"⚠️ {final_reason} {pos['symbol']} {pos['side']} (${total_net_pnl:+.2f} | ROE {roe_pct:+.1f}%).",
                     pos["symbol"],
                 )
+
+        # Online Self-Learning Update for OMEGA Quant AI after every closed trade!
+        if stype == "omega_self_learning":
+            est_risk_usd = max(2.0, float(pos.get("init_sl_dist", 0.0) or 0.0) * float(pos.get("orig_qty", qty) or qty))
+            alphas_used = list(pos.get("omega_alphas") or [])
+            learn_note = omega_brain.learn_from_trade(
+                symbol=pos["symbol"],
+                side=pos["side"],
+                net_pnl=total_net_pnl,
+                risk_usd=est_risk_usd,
+                contributing_alphas=alphas_used,
+            )
+            self._add_log(bot["id"], "INFO", learn_note, pos["symbol"])
 
         bot["positions"] = [p for p in bot["positions"] if p["id"] != pos["id"]]
         return total_net_pnl
@@ -2314,6 +2360,7 @@ class BotArenaService:
             "macro_swing_turtle": "Turtle 1h+4h",
             "market_neutral_basket": "Hedge L/S Pair",
             "vpvr_auction_market": "VPVR POC/VA",
+            "omega_self_learning": "Online-ML Kelly",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2503,6 +2550,53 @@ class BotArenaService:
                         if acted > 0:
                             self._save_state()
                 return acted
+        # Special Engine C: OMEGA Self-Learning Quant AI (Online-ML + Correlation Guard + Quarter-Kelly)
+        elif stype == "omega_self_learning":
+            btc_c = await _get_k("BTCUSDT", tf)
+            open_pos_candles: Dict[str, List[Any]] = {}
+            for p in bot.get("positions", []):
+                osym = str(p.get("symbol", "")).upper()
+                if osym:
+                    oc = await _get_k(osym, tf)
+                    if oc:
+                        open_pos_candles[osym] = oc
+            candidate_signals = []
+            order_type = str(cfg.get("order_type", "MARKET")).upper()
+            rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+            for sym in watchlist:
+                s_clean = str(sym).upper().strip()
+                if not s_clean or s_clean in open_syms:
+                    continue
+                if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                    continue
+                live_p = prices.get(s_clean, 0.0)
+                if live_p <= 0:
+                    continue
+                c_ltf = await _get_k(s_clean, tf)
+                if not c_ltf:
+                    continue
+                c_1h = await _get_k(s_clean, "1h")
+                c_4h = await _get_k(s_clean, "4h")
+                xr = await self._get_shared_xray(s_clean)
+                sig = evaluate_omega_quant(
+                    symbol=s_clean,
+                    ltf_candles=c_ltf,
+                    htf_1h_candles=c_1h,
+                    htf_4h_candles=c_4h,
+                    btc_ltf_candles=btc_c,
+                    live_price=live_p,
+                    equity=equity,
+                    peak_equity=float(bot.get("peak_equity", equity) or equity),
+                    active_positions=bot.get("positions", []),
+                    open_pos_candles=open_pos_candles,
+                    xray=xr,
+                    min_rr=float(cfg.get("min_rr", 2.2)),
+                    rt_fee_rate=rt_fee_rate,
+                )
+                if sig:
+                    candidate_signals.append((s_clean, live_p, sig))
+            if len(candidate_signals) > 1:
+                candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
         else:
             # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
             candidate_signals = []
@@ -2555,7 +2649,9 @@ class BotArenaService:
                 continue
 
             eff_risk_pct, step_label = self._compute_effective_risk_pct(bot)
-            if sig.get("risk_tier_multiplier"):
+            if sig.get("omega_risk_pct_override"):
+                eff_risk_pct = float(sig["omega_risk_pct_override"])
+            elif sig.get("risk_tier_multiplier"):
                 eff_risk_pct = round(min(5.0, eff_risk_pct * float(sig["risk_tier_multiplier"])), 2)
             if sig.get("custom_step_label"):
                 step_label = str(sig["custom_step_label"])
@@ -2628,6 +2724,7 @@ class BotArenaService:
                 "three_stage_exit": bool(sig.get("three_stage_exit", False)),
                 "time_stop_seconds": int(sig.get("time_stop_seconds", 0) or 0),
                 "confidence_score": int(sig.get("confidence_score", 0) or 0),
+                "omega_alphas": list(sig.get("omega_alphas") or []),
                 "reason": sig["reason"],
                 "opened_at": int(time.time()),
                 "opened_at_str": time.strftime("%Y-%m-%d %H:%M"),
@@ -3170,6 +3267,11 @@ class BotArenaService:
             analytics = self._compute_analytics(bot, equity, kpi)
             eff_risk, step_label = self._compute_effective_risk_pct(bot)
 
+            if bot_id == "omega_quant":
+                kelly_r, surv = omega_brain.compute_quarter_kelly_risk_pct(equity, float(bot.get("peak_equity", equity) or equity))
+                eff_risk = kelly_r
+                step_label = f"Ω Survival" if surv else f"Ω Kelly"
+
             bots_payload[bot_id] = {
                 "id": bot["id"],
                 "name": bot["name"],
@@ -3189,6 +3291,11 @@ class BotArenaService:
                 "step_label": step_label,
                 "kpi": kpi,
                 "analytics": analytics,
+                "omega_brain": (
+                    omega_brain.get_dashboard_snapshot(equity, float(bot.get("peak_equity", equity) or equity), bot.get("positions", []))
+                    if bot_id == "omega_quant"
+                    else None
+                ),
                 "positions": self._enrich_positions(bot, prices),
                 "journal": bot["journal"][:80],
                 "logs": bot["logs"][:40],
@@ -3269,6 +3376,8 @@ class BotArenaService:
         self.bots[bot_id]["config"] = old_cfg
         self._cooldowns[bot_id] = {}
         self._last_candle_acted[bot_id] = {}
+        if bot_id == "omega_quant":
+            omega_brain.reset()
         self._save_state()
         return {"success": True, "message": f"Bot {self.bots[bot_id]['name']} direset ke modal ${balance_usdt:,.2f} USDT."}
 

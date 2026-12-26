@@ -41,7 +41,8 @@ import {
   Award,
   Mountain,
   Scale,
-  BarChart2
+  BarChart2,
+  Cpu
 } from 'lucide-react'
 import {
   ArenaGlobalAnalyticsDashboard,
@@ -71,6 +72,7 @@ interface BotArenaWorkspaceProps {
 type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
+  'omega_quant',
   'darwin_meta',
   'macro_turtle',
   'market_neutral',
@@ -318,6 +320,13 @@ const ACCENT_MAP: Record<ArenaAccent, {
     glow: 'from-teal-500/20 via-cyan-500/10 to-transparent',
     tabActive: 'bg-teal-400/20 text-teal-200 border-teal-400/70',
     icon: BarChart2
+  },
+  omega_neon: {
+    badge: 'bg-emerald-400/25 text-emerald-100 border-cyan-400/70',
+    border: 'border-cyan-400/60',
+    glow: 'from-cyan-500/20 via-emerald-500/15 to-transparent',
+    tabActive: 'bg-cyan-500/25 text-cyan-100 border-cyan-300/80',
+    icon: Cpu
   }
 }
 
@@ -782,6 +791,100 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                   </div>
                 )
               })}
+            </div>
+          </div>
+        )}
+
+        {/* OMEGA Glass-Box Self-Learning AI Brain Panel */}
+        {bot.omega_brain && (
+          <div className="bg-gradient-to-br from-[#0e1a24] via-[#12161f] to-[#0f1722] border border-cyan-500/40 rounded-xl p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <Cpu className="w-4 h-4 text-cyan-300" />
+                <span className="text-xs font-black uppercase tracking-wider text-cyan-200">
+                  Glass-Box Self-Learning Brain (Online-ML Live Telemetry)
+                </span>
+              </div>
+              <div className="flex items-center flex-wrap gap-2 text-[10px] font-mono">
+                <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/40 text-cyan-200">
+                  Siklus Belajar: {bot.omega_brain.learning_updates}x
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-200">
+                  Quarter-Kelly: {bot.omega_brain.kelly_risk_pct.toFixed(2)}%
+                </span>
+                <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/40 text-sky-200">
+                  Portfolio Heat: {bot.omega_brain.portfolio_heat_pct.toFixed(1)}% / {bot.omega_brain.max_heat_pct}%
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded border ${
+                    bot.omega_brain.survival_mode
+                      ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                      : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {bot.omega_brain.survival_mode ? '🛡️ SURVIVAL MODE' : '✅ NORMAL MODE'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {/* Live 5-Alpha Adaptive Weights */}
+              <div className="bg-[#0b0f17]/90 border border-slate-800 rounded-lg p-3 space-y-2">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  Bobot Adaptif 5 Alpha (Naik saat WIN • Turun saat LOSS)
+                </div>
+                {bot.omega_brain.alphas.map((a) => {
+                  const pct = Math.min(100, Math.max(12, (a.weight / 2.4) * 100))
+                  const delta = a.weight - a.prior
+                  return (
+                    <div key={a.id} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="text-slate-200">{a.label}</span>
+                        <div className="flex items-center space-x-2">
+                          <span className="text-[10px] text-slate-500">{a.wins}W/{a.losses}L</span>
+                          <span className={`font-bold ${delta >= 0 ? 'text-cyan-300' : 'text-amber-300'}`}>
+                            {a.weight.toFixed(2)}x
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Per-Coin Trust & Auto-Blacklist Matrix */}
+              <div className="bg-[#0b0f17]/90 border border-slate-800 rounded-lg p-3 flex flex-col justify-between space-y-2.5">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                  Memori Kepercayaan Per-Koin (Auto-Throttle Koin Boncos)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {bot.omega_brain.coins.map((c) => {
+                    const cls = c.throttled
+                      ? 'bg-rose-500/20 border-rose-500/50 text-rose-200'
+                      : c.trust_score >= 68
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                      : c.trust_score >= 55
+                      ? 'bg-sky-500/15 border-sky-500/35 text-sky-200'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                    return (
+                      <div key={c.symbol} className={`px-2 py-1 rounded-md border text-[10px] font-mono ${cls}`}>
+                        <span className="font-bold">{c.symbol.replace('USDT', '')}</span>{' '}
+                        <span>{c.trust_score.toFixed(0)}%</span>{' '}
+                        <span>{c.throttled ? '⛔' : c.trust_score >= 68 ? '✅' : ''}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="text-[11px] font-mono text-cyan-200/90 bg-cyan-950/30 border border-cyan-500/20 rounded px-2.5 py-1.5">
+                  {bot.omega_brain.last_learn_note}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1312,7 +1415,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             <Trophy className="w-5 h-5 text-amber-400" />
             <div>
               <h1 className="text-sm font-black tracking-wide text-white">
-                Bot Arena Control Center — {(data?.leaderboard?.length || 29)} Bot Independen
+                Bot Arena Control Center — {(data?.leaderboard?.length || 30)} Bot Independen
               </h1>
               <p className="text-[11px] text-slate-400">
                 Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
@@ -1355,7 +1458,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 29})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 30})</span>
         </button>
 
         <button

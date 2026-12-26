@@ -1096,6 +1096,38 @@ export type ArenaAccent =
   | 'turtle_emerald'
   | 'neutral_slate'
   | 'vpvr_teal'
+  | 'omega_neon'
+
+export interface OmegaBrainAlpha {
+  id: string
+  label: string
+  weight: number
+  prior: number
+  wins: number
+  losses: number
+  net_pnl: number
+}
+
+export interface OmegaBrainCoin {
+  symbol: string
+  trust_score: number
+  wins: number
+  losses: number
+  net_pnl: number
+  throttled: boolean
+}
+
+export interface OmegaBrainSnapshot {
+  learning_updates: number
+  kelly_risk_pct: number
+  survival_mode: boolean
+  portfolio_heat_pct: number
+  max_heat_pct: number
+  last_learn_note: string
+  alphas: OmegaBrainAlpha[]
+  coins: OmegaBrainCoin[]
+  direction_stats: Record<string, { wins: number; losses: number; net_pnl: number }>
+}
 
 export interface ArenaBotDetail {
   id: string
@@ -1129,6 +1161,7 @@ export interface ArenaBotDetail {
   step_label: string
   kpi: ArenaBotKPI
   analytics?: ArenaBotAnalytics
+  omega_brain?: OmegaBrainSnapshot | null
   positions: ArenaPosition[]
   journal: ArenaJournalRecord[]
   logs: ArenaBotLog[]
