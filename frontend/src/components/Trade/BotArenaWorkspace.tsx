@@ -42,13 +42,14 @@ import {
   Mountain,
   Scale,
   BarChart2,
-  Cpu
+  Cpu,
+  Search,
+  ArrowUpDown
 } from 'lucide-react'
 import {
   ArenaGlobalAnalyticsDashboard,
   BotDetailAnalyticsView
 } from './BotArenaAnalytics'
-import { BattleArenaStage } from './BattleArenaStage'
 import {
   ArenaOverviewResponse,
   ArenaBotDetail,
@@ -336,7 +337,10 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   onSelectSymbol
 }) => {
   const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
-  const [showColosseum, setShowColosseum] = useState<boolean>(true)
+  const [lbSearch, setLbSearch] = useState<string>('')
+  const [lbFilter, setLbFilter] = useState<'all' | 'profit' | 'active' | 'live_ready' | 'loss'>('all')
+  const [lbSortKey, setLbSortKey] = useState<'rank' | 'equity' | 'roi_pct' | 'net_pnl' | 'win_rate_pct' | 'profit_factor' | 'max_drawdown_pct' | 'health_score'>('rank')
+  const [lbSortAsc, setLbSortAsc] = useState<boolean>(true)
   const [subView, setSubView] = useState<'overview' | 'analytics' | 'settings' | 'journal'>('overview')
   const [analyticsBotId, setAnalyticsBotId] = useState<string | null>(null)
   const [data, setData] = useState<ArenaOverviewResponse | null>(null)
@@ -498,50 +502,154 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
   const renderLeaderboard = () => {
     const rows = data?.leaderboard || []
+    const botsMap = data?.bots || {}
     const top4 = rows.slice(0, 4)
+
+    const profitBots = rows.filter((r) => r.roi_pct > 0)
+    const lossBots = rows.filter((r) => r.roi_pct < 0)
+    const totalOpenPos = rows.reduce((acc, r) => acc + (r.open_trades || 0), 0)
+    const totalFloatingPnl = Object.values(botsMap).reduce((acc, b) => acc + (b.unrealized_pnl || 0), 0)
+    const liveCandidates = rows.filter((r) => r.total_trades >= 8 && r.profit_factor >= 1.3 && r.roi_pct > 0)
+    const healthiestBot =
+      [...liveCandidates].sort((a, b) => (b.health_score || 0) - (a.health_score || 0) || b.profit_factor - a.profit_factor)[0] ||
+      [...rows].filter((r) => r.total_trades >= 3 && r.roi_pct > 0).sort((a, b) => (b.health_score || 0) - (a.health_score || 0))[0] ||
+      rows[0]
+
+    const toggleSort = (key: typeof lbSortKey) => {
+      if (lbSortKey === key) {
+        setLbSortAsc((prev) => !prev)
+      } else {
+        setLbSortKey(key)
+        setLbSortAsc(key === 'rank' || key === 'max_drawdown_pct')
+      }
+    }
+
+    const q = lbSearch.trim().toLowerCase()
+    const filteredRows = rows
+      .filter((r) => {
+        if (q && !r.name.toLowerCase().includes(q) && !r.badge.toLowerCase().includes(q) && !r.timeframe.toLowerCase().includes(q)) {
+          return false
+        }
+        if (lbFilter === 'profit') return r.roi_pct > 0
+        if (lbFilter === 'active') return r.open_trades > 0
+        if (lbFilter === 'live_ready') return r.total_trades >= 8 && r.profit_factor >= 1.3 && r.roi_pct > 0
+        if (lbFilter === 'loss') return r.roi_pct < 0
+        return true
+      })
+      .sort((a, b) => {
+        const va = Number((a as any)[lbSortKey] ?? 0)
+        const vb = Number((b as any)[lbSortKey] ?? 0)
+        return lbSortAsc ? va - vb : vb - va
+      })
+
+    const gradeBadgeCls = (grade?: string) => {
+      if (grade === 'S') return 'bg-amber-400/20 text-amber-200 border-amber-400/60'
+      if (grade === 'A') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+      if (grade === 'B') return 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+      if (grade === 'C') return 'bg-slate-700/60 text-slate-300 border-slate-600'
+      return 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+    }
+
+    const SortHead: React.FC<{ label: string; col: typeof lbSortKey; align?: 'left' | 'right' }> = ({
+      label,
+      col,
+      align = 'right'
+    }) => (
+      <th
+        onClick={() => toggleSort(col)}
+        className={`px-3.5 py-2.5 cursor-pointer hover:text-white select-none transition-colors ${
+          align === 'right' ? 'text-right' : 'text-left'
+        } ${lbSortKey === col ? 'text-amber-300' : ''}`}
+      >
+        <span className="inline-flex items-center space-x-1">
+          <span>{label}</span>
+          <ArrowUpDown className="w-3 h-3 opacity-60" />
+        </span>
+      </th>
+    )
+
     return (
       <div className="space-y-4">
-        {/* Visual Mode Switcher */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[11px] font-mono text-slate-400">
-            Visualisasi Pertarungan Real-Time ({rows.length} Bot Aktif)
+        {/* Executive Overview KPI Strip */}
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <div
+            onClick={() => rows[0] && setActiveTab(rows[0].id as ArenaTabId)}
+            className="cursor-pointer bg-gradient-to-br from-amber-500/12 to-[#12161f] border border-amber-500/35 hover:border-amber-400/60 rounded-xl p-3.5 transition-all"
+          >
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase text-amber-300/90 font-bold">
+              <span>🏆 Pemimpin Klasemen</span>
+              <span>#1</span>
+            </div>
+            <div className="text-sm font-bold text-white truncate mt-1">{rows[0]?.name || '-'}</div>
+            <div className="flex items-baseline justify-between mt-1.5 font-mono">
+              <span className="text-base font-black text-emerald-400">
+                {rows[0] ? `${rows[0].roi_pct >= 0 ? '+' : ''}${rows[0].roi_pct.toFixed(2)}%` : '-'}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                ${rows[0]?.equity.toFixed(2) || '0.00'} • PF {rows[0]?.profit_factor.toFixed(2) || '0.00'}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center space-x-1.5 bg-[#12161f] border border-[#253044] rounded-lg p-1 text-[11px] font-bold">
-            <button
-              type="button"
-              onClick={() => setShowColosseum(true)}
-              className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                showColosseum
-                  ? 'bg-amber-500/20 text-amber-200 border border-amber-400/50'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              ⚔️ Colosseum Battle Arena
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowColosseum(false)}
-              className={`px-2.5 py-1 rounded-md cursor-pointer transition-all ${
-                !showColosseum
-                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              📋 Kartu Ringkas
-            </button>
+
+          <div
+            onClick={() => healthiestBot && setActiveTab(healthiestBot.id as ArenaTabId)}
+            className="cursor-pointer bg-gradient-to-br from-emerald-500/12 to-[#12161f] border border-emerald-500/35 hover:border-emerald-400/60 rounded-xl p-3.5 transition-all"
+          >
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase text-emerald-300/90 font-bold">
+              <span>💎 Kandidat Terkuat (Siap Live)</span>
+              {healthiestBot?.grade && (
+                <span className={`px-1.5 py-0.5 rounded border text-[9px] ${gradeBadgeCls(healthiestBot.grade)}`}>
+                  Grade {healthiestBot.grade}
+                </span>
+              )}
+            </div>
+            <div className="text-sm font-bold text-white truncate mt-1">{healthiestBot?.name || '-'}</div>
+            <div className="flex items-baseline justify-between mt-1.5 font-mono text-[11px]">
+              <span className="text-emerald-400 font-black">PF {healthiestBot?.profit_factor.toFixed(2) || '0.00'}</span>
+              <span className="text-slate-400">
+                WR {healthiestBot?.win_rate_pct.toFixed(0) || 0}% • DD -{healthiestBot?.max_drawdown_pct.toFixed(1) || 0}%
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#12161f] border border-[#253044] rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase text-slate-400 font-bold">
+              <span>📈 Rasio Performa Arena</span>
+              <span>{rows.length} Bot</span>
+            </div>
+            <div className="flex items-baseline space-x-2 mt-1 font-mono">
+              <span className="text-base font-black text-emerald-400">{profitBots.length} Hijau</span>
+              <span className="text-slate-600">/</span>
+              <span className="text-sm font-bold text-rose-400">{lossBots.length} Merah</span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-slate-800 overflow-hidden flex">
+              <div
+                className="h-full bg-emerald-500"
+                style={{ width: `${rows.length ? Math.round((profitBots.length / rows.length) * 100) : 0}%` }}
+              />
+              <div
+                className="h-full bg-rose-500"
+                style={{ width: `${rows.length ? Math.round((lossBots.length / rows.length) * 100) : 0}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="bg-[#12161f] border border-[#253044] rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[10px] font-mono uppercase text-sky-300/90 font-bold">
+              <span>⚡ Posisi Aktif Live</span>
+              <span>{liveCandidates.length} Siap Live</span>
+            </div>
+            <div className="text-base font-mono font-black text-white mt-1">{totalOpenPos} Posisi Berjalan</div>
+            <div className="text-[11px] font-mono mt-1">
+              <span className="text-slate-400">Floating uPnL: </span>
+              <span className={`font-bold ${totalFloatingPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {totalFloatingPnl >= 0 ? '+' : ''}${totalFloatingPnl.toFixed(2)}
+              </span>
+            </div>
           </div>
         </div>
 
-        {/* Interactive Battle Colosseum Stage OR Compact Top 4 Cards */}
-        {showColosseum && data ? (
-          <BattleArenaStage
-            data={data}
-            busy={busy}
-            onOpenBot={(botId) => setActiveTab(botId as ArenaTabId)}
-            onScanBot={handleScanSingle}
-            onSelectSymbol={onSelectSymbol}
-          />
-        ) : (
+        {/* Clean Top 4 Leaders Podium */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           {top4.map((r) => {
             const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
@@ -564,15 +672,22 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                       <div className="text-[10px] font-mono text-slate-400">{r.badge} • {r.step_info}</div>
                     </div>
                   </div>
-                  <span
-                    className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                      r.enabled
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-slate-800 text-slate-400 border-slate-700'
-                    }`}
-                  >
-                    {r.enabled ? 'RUN' : 'OFF'}
-                  </span>
+                  <div className="flex items-center space-x-1 shrink-0">
+                    {r.grade && (
+                      <span className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border ${gradeBadgeCls(r.grade)}`}>
+                        {r.grade}
+                      </span>
+                    )}
+                    <span
+                      className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                        r.enabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-slate-800 text-slate-400 border-slate-700'
+                      }`}
+                    >
+                      {r.enabled ? 'RUN' : 'OFF'}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex items-baseline justify-between mb-2">
@@ -588,112 +703,181 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-1.5 pt-2.5 border-t border-slate-800/80 text-center">
+                <div className="grid grid-cols-4 gap-1 pt-2.5 border-t border-slate-800/80 text-center">
                   <div>
                     <div className="text-[9px] text-slate-500">Win Rate</div>
-                    <div className="text-xs font-mono font-bold text-slate-200">{r.win_rate_pct.toFixed(1)}%</div>
+                    <div className="text-[11px] font-mono font-bold text-slate-200">{r.win_rate_pct.toFixed(0)}%</div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-500">Profit Factor</div>
-                    <div className="text-xs font-mono font-bold text-amber-300">{r.profit_factor.toFixed(2)}</div>
+                    <div className="text-[9px] text-slate-500">PF</div>
+                    <div className="text-[11px] font-mono font-bold text-amber-300">{r.profit_factor.toFixed(2)}</div>
                   </div>
                   <div>
-                    <div className="text-[9px] text-slate-500">Trade / Aktif</div>
-                    <div className="text-xs font-mono font-bold text-sky-300">{r.total_trades} / {r.open_trades}</div>
+                    <div className="text-[9px] text-slate-500">Max DD</div>
+                    <div className="text-[11px] font-mono font-bold text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-slate-500">Tr/Aktif</div>
+                    <div className="text-[11px] font-mono font-bold text-sky-300">{r.total_trades}/{r.open_trades}</div>
                   </div>
                 </div>
               </div>
             )
           })}
         </div>
-        )}
 
-        {/* Full Head-to-Head Ranking Table */}
+        {/* Full Head-to-Head Ranking Table with Search, Filter & Column Sorting */}
         <div className="bg-[#12161f] border border-[#253044] rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#253044] flex items-center justify-between">
+          <div className="px-4 py-3 border-b border-[#253044] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <div className="flex items-center space-x-2">
-              <Trophy className="w-4 h-4 text-amber-400" />
+              <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-white">
-                Papan Peringkat Head-to-Head (Modal Awal Sama • Paper Trading Realistis + Fee)
+                Papan Peringkat Head-to-Head ({filteredRows.length}/{rows.length} Bot)
               </h3>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">Auto-refresh tiap 8 detik</span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Filter Pills */}
+              <div className="flex items-center flex-wrap gap-1 text-[10px] font-mono">
+                {([
+                  ['all', `Semua (${rows.length})`],
+                  ['profit', `🟢 Profit (${profitBots.length})`],
+                  ['active', `⚡ Aktif (${rows.filter((r) => r.open_trades > 0).length})`],
+                  ['live_ready', `🏆 Siap Live (${liveCandidates.length})`],
+                  ['loss', `🔴 Minus (${lossBots.length})`]
+                ] as const).map(([key, lbl]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setLbFilter(key)}
+                    className={`px-2 py-1 rounded-md border cursor-pointer transition-all ${
+                      lbFilter === key
+                        ? 'bg-sky-500/20 border-sky-400/60 text-sky-200 font-bold'
+                        : 'bg-[#161c28] border-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              {/* Search Box */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={lbSearch}
+                  onChange={(e) => setLbSearch(e.target.value)}
+                  placeholder="Cari bot / TF..."
+                  className="bg-[#0d1118] border border-slate-700 focus:border-sky-500/60 outline-none rounded-lg pl-7 pr-2.5 py-1 text-[11px] font-mono text-white w-40"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="bg-[#161c28] text-[10px] font-mono uppercase text-slate-400 border-b border-[#253044]">
                 <tr>
-                  <th className="px-4 py-2.5">Rank</th>
-                  <th className="px-4 py-2.5">Bot & Strategi</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5 text-right">Modal Awal</th>
-                  <th className="px-4 py-2.5 text-right">Equity</th>
-                  <th className="px-4 py-2.5 text-right">ROI %</th>
-                  <th className="px-4 py-2.5 text-right">Net PnL</th>
-                  <th className="px-4 py-2.5 text-right">Win Rate</th>
-                  <th className="px-4 py-2.5 text-right">PF</th>
-                  <th className="px-4 py-2.5 text-right">Max DD</th>
-                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                  <SortHead label="Rank" col="rank" align="left" />
+                  <th className="px-3.5 py-2.5">Bot & Strategi</th>
+                  <th className="px-3.5 py-2.5">Status</th>
+                  <SortHead label="Grade" col="health_score" />
+                  <SortHead label="Equity" col="equity" />
+                  <SortHead label="ROI %" col="roi_pct" />
+                  <SortHead label="Net PnL" col="net_pnl" />
+                  <SortHead label="Win Rate" col="win_rate_pct" />
+                  <SortHead label="PF" col="profit_factor" />
+                  <SortHead label="Max DD" col="max_drawdown_pct" />
+                  <th className="px-3.5 py-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70 font-mono">
-                {rows.map((r) => {
-                  const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
-                  return (
-                    <tr key={r.id} className="hover:bg-[#182030]/70 transition-colors">
-                      <td className="px-4 py-3 font-black text-amber-300">#{r.rank}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-sans font-bold text-white">{r.name}</div>
-                        <div className="flex items-center space-x-1.5 mt-0.5">
-                          <span className={`text-[9px] px-1.5 py-0.5 rounded border ${theme.badge}`}>{r.badge}</span>
-                          <span className="text-[10px] text-slate-400">{r.step_info}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                            r.enabled
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                              : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}
-                        >
-                          {r.enabled ? 'RUNNING' : 'STANDBY'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-400">${r.initial_balance.toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-white">${r.equity.toFixed(2)}</td>
-                      <td className={`px-4 py-3 text-right font-bold ${r.roi_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {r.roi_pct >= 0 ? '+' : ''}{r.roi_pct.toFixed(2)}%
-                      </td>
-                      <td className={`px-4 py-3 text-right font-bold ${r.net_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {r.net_pnl >= 0 ? '+' : ''}${r.net_pnl.toFixed(2)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-200">{r.win_rate_pct.toFixed(1)}% ({r.total_trades})</td>
-                      <td className="px-4 py-3 text-right text-amber-300">{r.profit_factor.toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAnalyticsBotId(r.id)
-                            setActiveTab('analytics')
-                          }}
-                          className="px-2.5 py-1 rounded bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/45 text-violet-200 text-[11px] font-sans font-bold cursor-pointer"
-                        >
-                          📊 Analisis
-                        </button>
-                        <button
-                          type="button"
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-8 text-center text-xs text-slate-500 font-sans">
+                      Tidak ada bot yang cocok dengan filter pencarian.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRows.map((r) => {
+                    const theme = ACCENT_MAP[r.accent] || ACCENT_MAP.amber
+                    return (
+                      <tr key={r.id} className="hover:bg-[#182030]/70 transition-colors">
+                        <td className="px-3.5 py-2.5 font-black text-amber-300">#{r.rank}</td>
+                        <td
                           onClick={() => setActiveTab(r.id as ArenaTabId)}
-                          className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 text-[11px] font-sans font-bold cursor-pointer"
+                          className="px-3.5 py-2.5 cursor-pointer group"
                         >
-                          Dashboard →
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
+                          <div className="font-sans font-bold text-white group-hover:text-sky-300 transition-colors flex items-center space-x-1.5">
+                            <span>{r.name}</span>
+                            {r.open_trades > 0 && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                                {r.open_trades} Aktif
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center space-x-1.5 mt-0.5">
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded border ${theme.badge}`}>{r.badge}</span>
+                            <span className="text-[10px] text-slate-400">{r.step_info}</span>
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-2.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleToggleBot(r.id, !r.enabled)}
+                            title={r.enabled ? 'Klik untuk jeda bot' : 'Klik untuk nyalakan bot'}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded border cursor-pointer transition-all disabled:opacity-50 ${
+                              r.enabled
+                                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-400 border-slate-700'
+                            }`}
+                          >
+                            {r.enabled ? '● RUN' : '○ OFF'}
+                          </button>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right">
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded border ${gradeBadgeCls(r.grade)}`}
+                            title={`Health Score: ${r.health_score ?? 0}/100`}
+                          >
+                            {r.grade || '-'}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right font-bold text-white">${r.equity.toFixed(2)}</td>
+                        <td className={`px-3.5 py-2.5 text-right font-bold ${r.roi_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {r.roi_pct >= 0 ? '+' : ''}{r.roi_pct.toFixed(2)}%
+                        </td>
+                        <td className={`px-3.5 py-2.5 text-right font-bold ${r.net_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {r.net_pnl >= 0 ? '+' : ''}${r.net_pnl.toFixed(2)}
+                        </td>
+                        <td className="px-3.5 py-2.5 text-right text-slate-200">{r.win_rate_pct.toFixed(1)}% ({r.total_trades})</td>
+                        <td className="px-3.5 py-2.5 text-right text-amber-300">{r.profit_factor.toFixed(2)}</td>
+                        <td className="px-3.5 py-2.5 text-right text-rose-300">-{r.max_drawdown_pct.toFixed(1)}%</td>
+                        <td className="px-3.5 py-2.5 text-right whitespace-nowrap space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAnalyticsBotId(r.id)
+                              setActiveTab('analytics')
+                            }}
+                            className="px-2.5 py-1 rounded bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/45 text-violet-200 text-[11px] font-sans font-bold cursor-pointer"
+                          >
+                            📊 Analisis
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(r.id as ArenaTabId)}
+                            className="px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-300 text-[11px] font-sans font-bold cursor-pointer"
+                          >
+                            Dashboard →
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -1489,7 +1673,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
         </div>
       </div>
 
-      {/* Separate Bot Dashboard Tabs */}
+      {/* Clean Navigation Bar: Primary Views + Quick Bot Jump Dropdown + Top Ranked Shortcuts */}
       <div className="px-5 py-2.5 bg-[#0f131d] border-b border-[#20293b] flex items-center space-x-2 overflow-x-auto shrink-0">
         <button
           type="button"
@@ -1517,35 +1701,65 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           <span>📊 Dashboard Analisis</span>
         </button>
 
-        {ARENA_BOT_ORDER.map((id) => {
-          const b = data?.bots?.[id]
-          const theme = ACCENT_MAP[b?.accent || 'amber'] || ACCENT_MAP.amber
-          const Icon = theme.icon
-          const active = activeTab === id
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setActiveTab(id)}
-              className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer transition-all ${
-                active ? theme.tabActive : 'bg-[#151b28] text-slate-400 border-slate-800 hover:text-white'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{b ? b.badge : id}</span>
-              {b && (
-                <span
-                  className={`text-[10px] font-mono px-1 py-0.5 rounded ${
-                    b.kpi.roi_pct >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
-                  }`}
-                >
-                  {b.kpi.roi_pct >= 0 ? '+' : ''}{b.kpi.roi_pct.toFixed(1)}%
-                </span>
-              )}
-              {b?.config.enabled && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
-            </button>
-          )
-        })}
+        {/* Quick 1-Click Jump Dropdown for ALL 30 Bots (sorted by live Rank) */}
+        <select
+          value={activeTab !== 'leaderboard' && activeTab !== 'analytics' ? activeTab : ''}
+          onChange={(e) => {
+            if (e.target.value) setActiveTab(e.target.value)
+          }}
+          className="bg-[#151b28] border border-sky-500/40 hover:border-sky-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-sky-200 outline-none cursor-pointer shrink-0"
+        >
+          <option value="">⚡ Pilih Bot Cepat ({data?.leaderboard?.length || 30})...</option>
+          {(data?.leaderboard || []).map((r) => (
+            <option key={r.id} value={r.id}>
+              #{r.rank} {r.badge} — {r.roi_pct >= 0 ? '+' : ''}{r.roi_pct.toFixed(1)}% ({r.enabled ? 'RUN' : 'OFF'})
+            </option>
+          ))}
+        </select>
+
+        <div className="h-5 w-px bg-slate-800 shrink-0 mx-1" />
+
+        {/* Dynamic Top-5 Live Leaders + Flagship OMEGA AI + Currently Selected Bot */}
+        {(() => {
+          const topIds = (data?.leaderboard || []).slice(0, 5).map((r) => r.id)
+          const pinned = Array.from(
+            new Set([
+              'omega_quant',
+              ...topIds,
+              ...(activeTab !== 'leaderboard' && activeTab !== 'analytics' ? [activeTab] : [])
+            ])
+          ).filter((id) => Boolean(data?.bots?.[id]))
+          const displayIds = pinned.length > 0 ? pinned : ARENA_BOT_ORDER.slice(0, 6)
+          return displayIds.map((id) => {
+            const b = data?.bots?.[id]
+            const theme = ACCENT_MAP[b?.accent || 'amber'] || ACCENT_MAP.amber
+            const Icon = theme.icon
+            const active = activeTab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border whitespace-nowrap cursor-pointer transition-all ${
+                  active ? theme.tabActive : 'bg-[#151b28] text-slate-400 border-slate-800 hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{b ? b.badge : id}</span>
+                {b && (
+                  <span
+                    className={`text-[10px] font-mono px-1 py-0.5 rounded ${
+                      b.kpi.roi_pct >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                    }`}
+                  >
+                    {b.kpi.roi_pct >= 0 ? '+' : ''}{b.kpi.roi_pct.toFixed(1)}%
+                  </span>
+                )}
+                {b?.config.enabled && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+              </button>
+            )
+          })
+        })()}
       </div>
 
       {/* Notice Toast Bar */}
