@@ -28,6 +28,8 @@ from ..analysis.omega_quant_engine import (
     evaluate_omega_quant,
     omega_brain,
 )
+from ..analysis.pain_map_engine import evaluate_pain_map
+from .oi_flow_service import oi_flow_service
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -824,6 +826,35 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_r_trigger": 1.35,
             "partial_tp_enabled": True,
             "partial_tp_r": 1.25,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # BOT #31: PAIN MAP — TRAPPED-POSITIONING (OI COST-BASIS LEDGER)
+    # ==========================================================
+    "pain_map": {
+        "id": "pain_map",
+        "name": "PAIN MAP Trapped-Positioning",
+        "badge": "PAIN MAP",
+        "accent": "amber",
+        "description": "Membaca SIAPA yang terjebak, bukan pola harga: rekonstruksi peta biaya posisi LONG/SHORT dari Open Interest per bar, lalu ikuti squeeze saat sisi terjebak dipaksa keluar (break swing + OI turun = covering). Ablasi backtest: tanpa filter pain breakout rugi (PF 0.90), dengan pain PF 2.3.",
+        "strategy_type": "pain_map_trapped",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 10,
+            "max_concurrent_positions": 3,
+            "min_rr": 1.8,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 60,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.35,
+            "partial_tp_enabled": False,
+            "partial_tp_r": 1.2,
             "multiplier": 1.0,
             "max_steps": 1,
         },
@@ -2361,6 +2392,7 @@ class BotArenaService:
             "market_neutral_basket": "Hedge L/S Pair",
             "vpvr_auction_market": "VPVR POC/VA",
             "omega_self_learning": "Online-ML Kelly",
+            "pain_map_trapped": "OI Pain Map",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2597,6 +2629,53 @@ class BotArenaService:
                     candidate_signals.append((s_clean, live_p, sig))
             if len(candidate_signals) > 1:
                 candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+        # Special Engine D: PAIN MAP (OI cost-basis ledger). Data terisolasi via oi_flow_service; dibungkus try/except
+        # agar kegagalan bot ini TIDAK PERNAH menghentikan scan bot lain.
+        elif stype == "pain_map_trapped":
+            candidate_signals = []
+            try:
+                order_type = str(cfg.get("order_type", "MARKET")).upper()
+                rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+                btc_pm = await oi_flow_service.get_klines("BTCUSDT", tf, 200)
+                funding_pm = await self._get_funding_batch()
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or s_clean in open_syms:
+                        continue
+                    if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    live_p = prices.get(s_clean, 0.0)
+                    if live_p <= 0:
+                        continue
+                    c_pm = await oi_flow_service.get_klines(s_clean, tf, 200)
+                    if not c_pm or len(c_pm) < 3:
+                        continue
+                    oi_pm = await oi_flow_service.get_oi_series(s_clean, tf, 200)
+                    if not oi_pm:
+                        continue
+                    sig = evaluate_pain_map(
+                        symbol=s_clean,
+                        candles=c_pm,
+                        oi_series=oi_pm,
+                        live_price=live_p,
+                        min_rr=float(cfg.get("min_rr", 1.8)),
+                        rt_fee_rate=rt_fee_rate,
+                        btc_candles=btc_pm,
+                        funding_info=(funding_pm or {}).get(s_clean),
+                    )
+                    if not sig:
+                        continue
+                    bar_sec = max(60, int(c_pm[-1].time) - int(c_pm[-2].time))
+                    if now - (int(sig["candle_time"]) + bar_sec) > 240:
+                        continue  # sinyal basi (bar sudah lewat >4 menit): jangan kejar harga
+                    if self._last_candle_acted.get(bot_id, {}).get(s_clean) == int(sig["candle_time"]):
+                        continue
+                    candidate_signals.append((s_clean, live_p, sig))
+                if len(candidate_signals) > 1:
+                    candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+            except Exception as pm_err:
+                logger.warning(f"Pain Map scan skipped due to error: {pm_err}")
+                candidate_signals = []
         else:
             # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
             candidate_signals = []
