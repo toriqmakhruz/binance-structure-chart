@@ -30,6 +30,11 @@ from ..analysis.omega_quant_engine import (
 )
 from ..analysis.pain_map_engine import evaluate_pain_map
 from .oi_flow_service import oi_flow_service
+from ..analysis.alpha_suite_engines import (
+    evaluate_spot_led_alpha,
+    evaluate_leader_laggard_batch,
+    evaluate_apex_regime_rider,
+)
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -854,6 +859,93 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.35,
             "partial_tp_enabled": False,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # BOT #32: SPOT-LED ALPHA (SPOT VS FUTURES BASIS & FLOW)
+    # ==========================================================
+    "spot_led_alpha": {
+        "id": "spot_led_alpha",
+        "name": "SPOT-LED ALPHA Basis & Flow",
+        "badge": "SPOT ALPHA",
+        "accent": "cyan",
+        "description": "Membandingkan Binance Spot vs Futures real-time (Basis, Funding & Spot Taker CVD): ikut breakout yang dipimpin uang asli Spot saat Perp masih dingin, dan hajar balik Perp-FOMO Trap ketika Futures panas tapi Spot jualan.",
+        "strategy_type": "spot_led_basis_flow",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 10,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.1,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 45,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # BOT #33: LEADER-LAGGARD ROTATOR (DIRECTIONAL RS MOMENTUM)
+    # ==========================================================
+    "leader_laggard": {
+        "id": "leader_laggard",
+        "name": "LEADER-LAGGARD RS Rotator",
+        "badge": "RS ROTATOR",
+        "accent": "emerald",
+        "description": "Cross-Sectional Momentum Factor searah rezim BTC (1h+15m): otomatis diam saat BTC choppy, hanya LONG Top-2 koin terkuat (Leader) saat BTC bullish dan hanya SHORT Bottom-2 koin terlemah (Laggard) saat BTC bearish.",
+        "strategy_type": "directional_rs_rotator",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 10,
+            "max_concurrent_positions": 2,
+            "min_rr": 2.2,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 45,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
+            "partial_tp_r": 1.2,
+            "multiplier": 1.0,
+            "max_steps": 1,
+        },
+    },
+    # ==========================================================
+    # BOT #34: APEX REGIME RIDER (CARDWELL RSI + SQUEEZE RUNNER)
+    # ==========================================================
+    "apex_regime_rider": {
+        "id": "apex_regime_rider",
+        "name": "APEX REGIME RIDER Runner",
+        "badge": "REGIME RIDER",
+        "accent": "violet",
+        "description": "Evolusi juara #1 & #2 Arena: gabungkan Cardwell RSI Regime Shift 15m + konfirmasi tren 1h + pelepasan Volatility Squeeze, lalu kunci profit bertahap & biarkan sisa posisi berlari 4.2R lewat Chandelier Trailing Runner.",
+        "strategy_type": "apex_regime_runner",
+        "default_config": {
+            "enabled": True,
+            "timeframe": "15m",
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
+            "risk_per_trade_pct": 1.5,
+            "leverage": 10,
+            "max_concurrent_positions": 3,
+            "min_rr": 2.5,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 45,
+            "order_type": "MARKET",
+            "auto_be_enabled": True,
+            "auto_be_r_trigger": 1.2,
+            "partial_tp_enabled": True,
             "partial_tp_r": 1.2,
             "multiplier": 1.0,
             "max_steps": 1,
@@ -2393,6 +2485,9 @@ class BotArenaService:
             "vpvr_auction_market": "VPVR POC/VA",
             "omega_self_learning": "Online-ML Kelly",
             "pain_map_trapped": "OI Pain Map",
+            "spot_led_basis_flow": "Spot-Led Flow",
+            "directional_rs_rotator": "RS Rotator",
+            "apex_regime_runner": "Regime Runner",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2675,6 +2770,133 @@ class BotArenaService:
                     candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
             except Exception as pm_err:
                 logger.warning(f"Pain Map scan skipped due to error: {pm_err}")
+                candidate_signals = []
+        # Special Engine E: SPOT-LED ALPHA (Spot vs Futures Basis & Taker Flow Divergence)
+        elif stype == "spot_led_basis_flow":
+            candidate_signals = []
+            try:
+                order_type = str(cfg.get("order_type", "MARKET")).upper()
+                rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+                funding_sl = await self._get_funding_batch()
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or s_clean in open_syms:
+                        continue
+                    if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    live_p = prices.get(s_clean, 0.0)
+                    if live_p <= 0:
+                        continue
+                    c_fut = await _get_k(s_clean, tf)
+                    if not c_fut or len(c_fut) < 40:
+                        continue
+                    # Spot klines cached in shared_klines under isolated key (s_clean, f"spot_{tf}")
+                    spot_ck = (s_clean, f"spot_{tf}")
+                    if shared_klines is not None and spot_ck in shared_klines:
+                        c_spot = shared_klines[spot_ck]
+                    else:
+                        try:
+                            c_spot, _ = await binance_service.get_klines(symbol=s_clean, interval=tf, limit=120, market="spot")
+                            if shared_klines is not None and c_spot:
+                                shared_klines[spot_ck] = c_spot
+                        except Exception as sp_err:
+                            logger.debug(f"Spot kline fetch failed for {s_clean} {tf}: {sp_err}")
+                            continue
+                    if not c_spot or len(c_spot) < 40:
+                        continue
+                    c_1h = await _get_k(s_clean, "1h")
+                    sig = evaluate_spot_led_alpha(
+                        symbol=s_clean,
+                        fut_candles=c_fut,
+                        spot_candles=c_spot,
+                        htf_1h_candles=c_1h,
+                        live_price=live_p,
+                        funding_info=(funding_sl or {}).get(s_clean),
+                        min_rr=float(cfg.get("min_rr", 2.1)),
+                        rt_fee_rate=rt_fee_rate,
+                    )
+                    if not sig:
+                        continue
+                    if self._last_candle_acted.get(bot_id, {}).get(s_clean) == int(sig["candle_time"]):
+                        continue
+                    candidate_signals.append((s_clean, live_p, sig))
+                if len(candidate_signals) > 1:
+                    candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+            except Exception as sl_err:
+                logger.warning(f"Spot-Led Alpha scan skipped due to error: {sl_err}")
+                candidate_signals = []
+        # Special Engine F: LEADER-LAGGARD ROTATOR (BTC-Regime Directional Cross-Sectional RS Momentum)
+        elif stype == "directional_rs_rotator":
+            candidate_signals = []
+            try:
+                order_type = str(cfg.get("order_type", "MARKET")).upper()
+                rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+                btc_15 = await _get_k("BTCUSDT", tf)
+                btc_1h = await _get_k("BTCUSDT", "1h")
+                funding_rs = await self._get_funding_batch()
+                candles_map: Dict[str, List[Any]] = {}
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or s_clean == "BTCUSDT" or s_clean in open_syms:
+                        continue
+                    if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    c_s = await _get_k(s_clean, tf)
+                    if c_s:
+                        candles_map[s_clean] = c_s
+                raw_picks = evaluate_leader_laggard_batch(
+                    btc_15m_candles=btc_15,
+                    btc_1h_candles=btc_1h,
+                    candles_15m_map=candles_map,
+                    prices_map=prices,
+                    funding_map=funding_rs,
+                    min_rr=float(cfg.get("min_rr", 2.2)),
+                    rt_fee_rate=rt_fee_rate,
+                    top_k=max(1, max_pos - len(bot["positions"])),
+                )
+                for s_clean, live_p, sig in raw_picks:
+                    if self._last_candle_acted.get(bot_id, {}).get(s_clean) == int(sig["candle_time"]):
+                        continue
+                    candidate_signals.append((s_clean, live_p, sig))
+            except Exception as rs_err:
+                logger.warning(f"Leader-Laggard Rotator scan skipped due to error: {rs_err}")
+                candidate_signals = []
+        # Special Engine G: APEX REGIME RIDER (Cardwell RSI Regime + Volatility Squeeze + 4.2R Runner)
+        elif stype == "apex_regime_runner":
+            candidate_signals = []
+            try:
+                order_type = str(cfg.get("order_type", "MARKET")).upper()
+                rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or s_clean in open_syms:
+                        continue
+                    if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    live_p = prices.get(s_clean, 0.0)
+                    if live_p <= 0:
+                        continue
+                    c_15 = await _get_k(s_clean, tf)
+                    if not c_15 or len(c_15) < 65:
+                        continue
+                    c_1h = await _get_k(s_clean, "1h")
+                    sig = evaluate_apex_regime_rider(
+                        symbol=s_clean,
+                        candles_15m=c_15,
+                        htf_1h_candles=c_1h,
+                        live_price=live_p,
+                        min_rr=float(cfg.get("min_rr", 2.5)),
+                        rt_fee_rate=rt_fee_rate,
+                    )
+                    if not sig:
+                        continue
+                    if self._last_candle_acted.get(bot_id, {}).get(s_clean) == int(sig["candle_time"]):
+                        continue
+                    candidate_signals.append((s_clean, live_p, sig))
+                if len(candidate_signals) > 1:
+                    candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+            except Exception as ar_err:
+                logger.warning(f"Apex Regime Rider scan skipped due to error: {ar_err}")
                 candidate_signals = []
         else:
             # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
@@ -3504,7 +3726,7 @@ class BotArenaService:
 
     async def start_background_arena(self) -> None:
         self._is_running = True
-        logger.info("Multi-Bot Arena (14 bots) background loop started.")
+        logger.info(f"Multi-Bot Arena ({len(self.bots)} bots) background loop started.")
         await asyncio.sleep(16.0)
 
         while self._is_running:
