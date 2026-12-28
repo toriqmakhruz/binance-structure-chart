@@ -332,6 +332,28 @@ const ACCENT_MAP: Record<ArenaAccent, {
   }
 }
 
+const formatBotDuration = (seconds?: number): string => {
+  const sec = Math.max(0, Math.floor(seconds || 0))
+  const days = Math.floor(sec / 86400)
+  const hours = Math.floor((sec % 86400) / 3600)
+  const mins = Math.floor((sec % 3600) / 60)
+  if (days > 0) return `${days}h ${hours}j`
+  if (hours > 0) return `${hours}j ${mins}m`
+  if (mins > 0) return `${mins}m`
+  return '<1m'
+}
+
+const formatStartTooltip = (startedAt?: number): string => {
+  if (!startedAt) return 'Waktu mulai tidak diketahui'
+  const d = new Date(startedAt * 1000)
+  return `Berjalan sejak ${d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit'
+  })}`
+}
+
 export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   onBackToChart,
   onSelectSymbol
@@ -339,7 +361,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<ArenaTabId>('leaderboard')
   const [lbSearch, setLbSearch] = useState<string>('')
   const [lbFilter, setLbFilter] = useState<'all' | 'profit' | 'active' | 'live_ready' | 'loss'>('all')
-  const [lbSortKey, setLbSortKey] = useState<'rank' | 'equity' | 'roi_pct' | 'net_pnl' | 'win_rate_pct' | 'profit_factor' | 'max_drawdown_pct' | 'health_score'>('rank')
+  const [lbSortKey, setLbSortKey] = useState<'rank' | 'equity' | 'roi_pct' | 'net_pnl' | 'win_rate_pct' | 'profit_factor' | 'max_drawdown_pct' | 'health_score' | 'running_seconds'>('rank')
   const [lbSortAsc, setLbSortAsc] = useState<boolean>(true)
   const [subView, setSubView] = useState<'overview' | 'analytics' | 'settings' | 'journal'>('overview')
   const [analyticsBotId, setAnalyticsBotId] = useState<string | null>(null)
@@ -669,7 +691,16 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                     <Icon className="w-4 h-4 shrink-0 text-slate-200" />
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-white truncate">{r.name}</div>
-                      <div className="text-[10px] font-mono text-slate-400">{r.badge} • {r.step_info}</div>
+                      <div className="text-[10px] font-mono text-slate-400 flex items-center space-x-1.5">
+                        <span className="truncate">{r.badge} • {r.step_info}</span>
+                        <span
+                          className="inline-flex items-center space-x-0.5 text-sky-300/90 shrink-0"
+                          title={formatStartTooltip(r.started_at)}
+                        >
+                          <Clock className="w-2.5 h-2.5" />
+                          <span>{formatBotDuration(r.running_seconds)}</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center space-x-1 shrink-0">
@@ -782,6 +813,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                   <SortHead label="Rank" col="rank" align="left" />
                   <th className="px-3.5 py-2.5">Bot & Strategi</th>
                   <th className="px-3.5 py-2.5">Status</th>
+                  <SortHead label="Durasi" col="running_seconds" />
                   <SortHead label="Grade" col="health_score" />
                   <SortHead label="Equity" col="equity" />
                   <SortHead label="ROI %" col="roi_pct" />
@@ -795,7 +827,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
               <tbody className="divide-y divide-slate-800/70 font-mono">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-8 text-center text-xs text-slate-500 font-sans">
+                    <td colSpan={12} className="px-4 py-8 text-center text-xs text-slate-500 font-sans">
                       Tidak ada bot yang cocok dengan filter pencarian.
                     </td>
                   </tr>
@@ -836,6 +868,15 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                           >
                             {r.enabled ? '● RUN' : '○ OFF'}
                           </button>
+                        </td>
+                        <td
+                          className="px-3.5 py-2.5 text-right whitespace-nowrap text-slate-300"
+                          title={formatStartTooltip(r.started_at)}
+                        >
+                          <span className="inline-flex items-center space-x-1 text-[11px]">
+                            <Clock className="w-3 h-3 text-sky-400/80" />
+                            <span>{formatBotDuration(r.running_seconds)}</span>
+                          </span>
                         </td>
                         <td className="px-3.5 py-2.5 text-right">
                           <span
@@ -918,6 +959,13 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                 </span>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
                   {bot.step_label} • Risk Aktif: {bot.effective_risk_pct}%
+                </span>
+                <span
+                  className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/10 border border-sky-500/35 text-sky-300"
+                  title={formatStartTooltip(bot.started_at)}
+                >
+                  <Clock className="w-3 h-3" />
+                  <span>Berjalan {formatBotDuration(bot.running_seconds)}</span>
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-1">{bot.description}</p>

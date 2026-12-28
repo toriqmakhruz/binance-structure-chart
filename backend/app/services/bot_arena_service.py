@@ -1118,6 +1118,7 @@ class BotArenaService:
             "description": tpl["description"],
             "strategy_type": tpl["strategy_type"],
             "config": dict(tpl["default_config"]),
+            "started_at": int(time.time()),
             "initial_balance": clean_bal,
             "wallet_usdt": clean_bal,
             "peak_equity": clean_bal,
@@ -1208,6 +1209,25 @@ class BotArenaService:
                     base["daily_stats"].update(sb["daily_stats"])
                 if isinstance(sb.get("strategy_state"), dict):
                     base["strategy_state"].update(sb["strategy_state"])
+                # Preserve or backfill bot started_at from earliest trade/log timestamp so existing bots keep accurate age
+                if isinstance(sb.get("started_at"), (int, float)) and int(sb["started_at"]) > 0:
+                    base["started_at"] = int(sb["started_at"])
+                else:
+                    ts_candidates: List[int] = []
+                    for j in base.get("journal", []):
+                        for tk in ("opened_at", "closed_at"):
+                            tv = int(j.get(tk, 0) or 0)
+                            if tv > 1600000000:
+                                ts_candidates.append(tv)
+                    for p in base.get("positions", []):
+                        tv = int(p.get("opened_at", 0) or 0)
+                        if tv > 1600000000:
+                            ts_candidates.append(tv)
+                    for lg in base.get("logs", []):
+                        tv = int(lg.get("time", 0) or 0)
+                        if tv > 1600000000:
+                            ts_candidates.append(tv)
+                    base["started_at"] = min(ts_candidates) if ts_candidates else int(time.time())
                 self.bots[bot_id] = base
             else:
                 self.bots[bot_id] = self._create_default_bot_state(bot_id, 500.0)
@@ -3598,6 +3618,9 @@ class BotArenaService:
                 eff_risk = kelly_r
                 step_label = f"Ω Survival" if surv else f"Ω Kelly"
 
+            started_at = int(bot.get("started_at") or int(time.time()))
+            running_seconds = max(0, int(time.time()) - started_at)
+
             bots_payload[bot_id] = {
                 "id": bot["id"],
                 "name": bot["name"],
@@ -3605,6 +3628,8 @@ class BotArenaService:
                 "accent": bot["accent"],
                 "description": bot["description"],
                 "strategy_type": bot["strategy_type"],
+                "started_at": started_at,
+                "running_seconds": running_seconds,
                 "config": bot["config"],
                 "initial_balance": bot["initial_balance"],
                 "wallet_usdt": bot["wallet_usdt"],
@@ -3652,6 +3677,8 @@ class BotArenaService:
                     "grade": analytics["grade"],
                     "avg_hold_min": analytics["avg_hold_min"],
                     "total_fees": kpi["total_fees"],
+                    "started_at": started_at,
+                    "running_seconds": running_seconds,
                 }
             )
 

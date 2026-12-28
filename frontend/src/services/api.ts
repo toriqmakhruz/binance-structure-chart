@@ -1159,6 +1159,8 @@ export interface ArenaBotDetail {
   }
   effective_risk_pct: number
   step_label: string
+  started_at?: number
+  running_seconds?: number
   kpi: ArenaBotKPI
   analytics?: ArenaBotAnalytics
   omega_brain?: OmegaBrainSnapshot | null
@@ -1192,6 +1194,8 @@ export interface ArenaLeaderboardRow {
   grade?: string
   avg_hold_min?: number
   total_fees?: number
+  started_at?: number
+  running_seconds?: number
 }
 
 export interface ArenaOverviewResponse {
