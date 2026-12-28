@@ -44,14 +44,20 @@ import {
   BarChart2,
   Cpu,
   Search,
-  ArrowUpDown
+  ArrowUpDown,
+  FlaskConical,
+  LineChart
 } from 'lucide-react'
 import {
   ArenaGlobalAnalyticsDashboard,
   BotDetailAnalyticsView
 } from './BotArenaAnalytics'
+import { BotBacktestPanel } from './BotBacktestPanel'
+import { ArenaPortfolioPanel } from './ArenaPortfolioPanel'
+import { BotTradeChartPanel } from './BotTradeChartPanel'
 import {
   ArenaOverviewResponse,
+  ArenaBacktestResponse,
   ArenaBotDetail,
   ArenaBotConfig,
   ArenaAccent,
@@ -363,7 +369,9 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
   const [lbFilter, setLbFilter] = useState<'all' | 'profit' | 'active' | 'live_ready' | 'loss'>('all')
   const [lbSortKey, setLbSortKey] = useState<'rank' | 'equity' | 'roi_pct' | 'net_pnl' | 'win_rate_pct' | 'profit_factor' | 'max_drawdown_pct' | 'health_score' | 'running_seconds'>('rank')
   const [lbSortAsc, setLbSortAsc] = useState<boolean>(true)
-  const [subView, setSubView] = useState<'overview' | 'analytics' | 'settings' | 'journal'>('overview')
+  const [subView, setSubView] = useState<'overview' | 'analytics' | 'backtest' | 'chart' | 'settings' | 'journal'>('overview')
+  const [backtestByBot, setBacktestByBot] = useState<Record<string, ArenaBacktestResponse>>({})
+  const [replayTradeId, setReplayTradeId] = useState<string | null>(null)
   const [analyticsBotId, setAnalyticsBotId] = useState<string | null>(null)
   const [data, setData] = useState<ArenaOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -394,10 +402,11 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
   // Sync settings form whenever user switches bot tab
   useEffect(() => {
-    if (activeTab === 'leaderboard' || activeTab === 'analytics' || !data?.bots?.[activeTab]) {
+    if (activeTab === 'leaderboard' || activeTab === 'analytics' || activeTab === 'portfolio' || !data?.bots?.[activeTab]) {
       setForm(null)
       return
     }
+    setReplayTradeId(null)
     const cfg = data.bots[activeTab].config
     setForm({ ...cfg })
     setWatchlistText((cfg.watchlist || []).join(', '))
@@ -988,6 +997,14 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setSubView('backtest')}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-xs font-bold cursor-pointer"
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              <span>Backtest 3–6 Bln</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleScanSingle(bot.id)}
               disabled={busy}
               className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1d2536] hover:bg-[#263147] border border-[#32405c] text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
@@ -1257,6 +1274,30 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setSubView('chart')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'chart'
+                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/50'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <LineChart className="w-3.5 h-3.5" />
+            <span>Chart Riwayat Bot</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubView('backtest')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              subView === 'backtest'
+                ? 'bg-amber-500/25 text-amber-200 border border-amber-400/60'
+                : 'text-amber-300/80 hover:text-white'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>Backtest 3–6 Bln</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubView('settings')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
               subView === 'settings'
@@ -1351,10 +1392,14 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                           <div className="flex items-center space-x-1.5">
                             <button
                               type="button"
-                              onClick={() => onSelectSymbol(p.symbol)}
-                              className="px-2 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[10px] font-bold cursor-pointer"
+                              onClick={() => {
+                                setReplayTradeId(`open_${p.id}`)
+                                setSubView('chart')
+                              }}
+                              className="px-2 py-1 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-[10px] font-bold cursor-pointer"
+                              title="Lihat posisi ini di Panel Chart Khusus Bot"
                             >
-                              📊 Chart
+                              📈 Chart Bot
                             </button>
                             <button
                               type="button"
@@ -1439,6 +1484,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                       <th className="px-3 py-2 text-right">Net PnL</th>
                       <th className="px-3 py-2 text-right">ROE</th>
                       <th className="px-3 py-2">Alasan</th>
+                      <th className="px-3 py-2 text-right">Chart</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70">
@@ -1460,6 +1506,19 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
                           {j.roe_pct >= 0 ? '+' : ''}{j.roe_pct.toFixed(1)}%
                         </td>
                         <td className="px-3 py-2 font-sans text-slate-400">{j.close_reason}</td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReplayTradeId(`live_${j.id}`)
+                              setSubView('chart')
+                            }}
+                            className="inline-flex items-center space-x-1 px-2 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/45 text-cyan-200 text-[10px] font-sans font-bold cursor-pointer"
+                          >
+                            <LineChart className="w-3 h-3" />
+                            <span>Replay</span>
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1467,6 +1526,28 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {/* Sub-View 2B: Dedicated Isolated Bot Trade History Chart Panel */}
+        {subView === 'chart' && (
+          <BotTradeChartPanel
+            bot={bot}
+            backtestTrades={backtestByBot[bot.id]?.trades || []}
+            initialSelectedTradeId={replayTradeId}
+          />
+        )}
+
+        {/* Sub-View 2C: Historical 3-6 Month Walk-Forward Backtest Panel */}
+        {subView === 'backtest' && (
+          <BotBacktestPanel
+            bot={bot}
+            result={backtestByBot[bot.id] || null}
+            onResult={(res) => setBacktestByBot((prev) => ({ ...prev, [bot.id]: res }))}
+            onReplayTrade={(t) => {
+              setReplayTradeId(`bt_${t.id}`)
+              setSubView('chart')
+            }}
+          />
         )}
 
         {/* Sub-View 3: Per-Bot Settings & Reset Wallet */}
@@ -1749,9 +1830,22 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           <span>📊 Dashboard Analisis</span>
         </button>
 
-        {/* Quick 1-Click Jump Dropdown for ALL 30 Bots (sorted by live Rank) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('portfolio')}
+          className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border whitespace-nowrap cursor-pointer transition-all ${
+            activeTab === 'portfolio'
+              ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+              : 'bg-[#151b28] text-sky-300/80 border-slate-800 hover:text-white'
+          }`}
+        >
+          <GitCompareArrows className="w-3.5 h-3.5" />
+          <span>🧩 Portfolio &amp; Korelasi</span>
+        </button>
+
+        {/* Quick 1-Click Jump Dropdown for ALL Bots (sorted by live Rank) */}
         <select
-          value={activeTab !== 'leaderboard' && activeTab !== 'analytics' ? activeTab : ''}
+          value={activeTab !== 'leaderboard' && activeTab !== 'analytics' && activeTab !== 'portfolio' ? activeTab : ''}
           onChange={(e) => {
             if (e.target.value) setActiveTab(e.target.value)
           }}
@@ -1774,7 +1868,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             new Set([
               'omega_quant',
               ...topIds,
-              ...(activeTab !== 'leaderboard' && activeTab !== 'analytics' ? [activeTab] : [])
+              ...(activeTab !== 'leaderboard' && activeTab !== 'analytics' && activeTab !== 'portfolio' ? [activeTab] : [])
             ])
           ).filter((id) => Boolean(data?.bots?.[id]))
           const displayIds = pinned.length > 0 ? pinned : ARENA_BOT_ORDER.slice(0, 6)
@@ -1836,6 +1930,8 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
             onSelectSymbol={onSelectSymbol}
             onOpenBotControl={(botId) => setActiveTab(botId)}
           />
+        ) : activeTab === 'portfolio' && data ? (
+          <ArenaPortfolioPanel data={data} />
         ) : selectedBot ? (
           renderBotDashboard(selectedBot)
         ) : null}

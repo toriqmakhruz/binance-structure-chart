@@ -911,6 +911,7 @@ export interface ArenaPosition {
   reason: string
   unrealized_pnl: number
   roe_pct: number
+  opened_at?: number
   opened_at_str: string
 }
 
@@ -932,8 +933,11 @@ export interface ArenaJournalRecord {
   roe_pct: number
   outcome: 'WIN' | 'LOSS' | 'BE'
   close_reason: string
+  reason?: string
   be_moved: boolean
   step_label: string
+  opened_at?: number
+  closed_at?: number
   opened_at_str: string
   closed_at_str: string
 }
@@ -1269,6 +1273,190 @@ export async function closeAllArenaPositions(
   botId: string
 ): Promise<{ success: boolean; message: string; overview?: ArenaOverviewResponse }> {
   const resp = await fetch(`${API_BASE}/arena/bot/${botId}/close-all`, { method: 'POST' })
+  return resp.json()
+}
+
+export interface ArenaBacktestTrade {
+  id: string
+  symbol: string
+  side: 'LONG' | 'SHORT'
+  timeframe: string
+  entry_price: number
+  exit_price: number
+  stop_loss: number
+  take_profit: number
+  qty: number
+  margin: number
+  leverage: number
+  realized_pnl: number
+  gross_pnl: number
+  fee: number
+  roe_pct: number
+  close_reason: string
+  reason: string
+  step_label?: string
+  partial_tp_done?: boolean
+  opened_at: number
+  closed_at: number
+  opened_at_str: string
+  closed_at_str: string
+}
+
+export interface ArenaBacktestResponse {
+  success: boolean
+  message?: string
+  bot_id?: string
+  bot_name?: string
+  timeframe?: string
+  symbols_tested?: string[]
+  requested_days?: number
+  actual_days_tested?: number
+  start_date?: string
+  end_date?: string
+  bars_evaluated?: number
+  elapsed_sec?: number
+  simulation_notes?: string[]
+  summary?: {
+    initial_balance: number
+    final_equity: number
+    roi_pct: number
+    net_pnl: number
+    total_trades: number
+    wins: number
+    losses: number
+    win_rate_pct: number
+    profit_factor: number
+    avg_win: number
+    avg_loss: number
+    realized_rr: number
+    expectancy: number
+    max_drawdown_pct: number
+    sharpe_ratio: number
+    total_fees: number
+    avg_hold_min: number
+    max_win_streak: number
+    max_loss_streak: number
+  }
+  direction_stats?: Record<
+    string,
+    { trades: number; wins: number; win_rate_pct: number; net_pnl: number; profit_factor: number }
+  >
+  monthly_breakdown?: Array<{ month: string; trades: number; win_rate_pct: number; net_pnl: number }>
+  symbol_breakdown?: Array<{ symbol: string; trades: number; win_rate_pct: number; net_pnl: number }>
+  exit_breakdown?: Array<{ reason: string; count: number; net_pnl: number }>
+  equity_curve?: ArenaEquityPoint[]
+  trades?: ArenaBacktestTrade[]
+}
+
+export async function runArenaBotBacktest(
+  botId: string,
+  days: number,
+  initialBalance = 500,
+  symbol = 'ALL'
+): Promise<ArenaBacktestResponse> {
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/backtest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days, initial_balance: initialBalance, symbol })
+  })
+  return resp.json()
+}
+
+export interface ArenaTradeCandle {
+  time: number
+  open: number
+  high: number
+  low: number
+  close: number
+  volume: number
+}
+
+export async function fetchArenaBotTradeCandles(
+  botId: string,
+  symbol: string,
+  timeframe: string,
+  openedAt: number,
+  closedAt?: number
+): Promise<{ success: boolean; candles: ArenaTradeCandle[]; message?: string }> {
+  const params = new URLSearchParams({
+    symbol,
+    timeframe,
+    opened_at: String(openedAt)
+  })
+  if (closedAt && closedAt > 0) {
+    params.set('closed_at', String(closedAt))
+  }
+  const resp = await fetch(`${API_BASE}/arena/bot/${botId}/trade-candles?${params.toString()}`)
+  return resp.json()
+}
+
+export interface ArenaPortfolioSimResponse {
+  success: boolean
+  message?: string
+  allocation_mode?: 'equal' | 'health_weighted'
+  prevent_symbol_collision?: boolean
+  skipped_collisions?: number
+  summary?: {
+    initial_capital: number
+    final_equity: number
+    combined_net_pnl: number
+    combined_roi_pct: number
+    combined_max_dd_pct: number
+    avg_individual_dd_pct: number
+    dd_reduction_pct: number
+    combined_win_rate_pct: number
+    combined_profit_factor: number
+    combined_sharpe: number
+    total_trades: number
+    total_fees: number
+    avg_correlation: number
+  }
+  allocations?: Array<{
+    bot_id: string
+    name: string
+    badge: string
+    allocated_usd: number
+    weight_pct: number
+    standalone_roi_pct: number
+    standalone_dd_pct: number
+    standalone_pf: number
+    trades_used: number
+    contribution_pnl: number
+  }>
+  overlap_warnings?: Array<{
+    bot_a: string
+    bot_a_name: string
+    bot_b: string
+    bot_b_name: string
+    correlation: number
+    overlap_pct: number
+    message: string
+  }>
+  correlation_matrix?: Array<{
+    bot_id: string
+    name: string
+    badge: string
+    cells: Array<{ bot_id: string; correlation: number; overlap_pct: number }>
+  }>
+  equity_curve?: ArenaEquityPoint[]
+}
+
+export async function simulateArenaPortfolio(
+  botIds: string[],
+  totalCapital = 500,
+  allocationMode: 'equal' | 'health_weighted' = 'equal',
+  preventSymbolCollision = false
+): Promise<ArenaPortfolioSimResponse> {
+  const resp = await fetch(`${API_BASE}/arena/portfolio/simulate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bot_ids: botIds,
+      total_capital: totalCapital,
+      allocation_mode: allocationMode,
+      prevent_symbol_collision: preventSymbolCollision
+    })
+  })
   return resp.json()
 }
 
