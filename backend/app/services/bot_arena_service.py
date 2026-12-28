@@ -253,12 +253,12 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "BTC vs Altcoin Catch-Up",
         "badge": "PAIR 15m",
         "accent": "lime",
-        "description": "Gaya Hedge Fund Statistical Arbitrage: hitung Z-Score rasio ALT/BTC — masuk ke Altcoin tertinggal saat BTC bergerak duluan.",
+        "description": "Gaya Hedge Fund Statistical Arbitrage: hitung Z-Score rasio ALT/BTC — masuk ke Altcoin tertinggal saat BTC bergerak duluan (refined: tanpa DOGE + filter 1h bearish ketat untuk SHORT).",
         "strategy_type": "pair_btc_catchup",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
-            "watchlist": ["ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
+            "watchlist": ["ETHUSDT", "SOLUSDT", "SUIUSDT"],
             "risk_per_trade_pct": 2.0,
             "leverage": 12,
             "max_concurrent_positions": 3,
@@ -360,18 +360,18 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "Ensemble AI Committee",
         "badge": "ENSEMBLE",
         "accent": "blue",
-        "description": "Komite voting 5 faktor independen (Tren 1h + Momentum 15m + Delta + Spot CVD + BTC Anchor). Masuk HANYA jika >= 4/5 sepakat!",
+        "description": "Komite voting 5 faktor independen (Tren 1h + Momentum 15m + Delta + Spot CVD + BTC Anchor). Masuk HANYA jika >= 4/5 sepakat + Veto Anti-1h + Max 2 searah + Rem Drawdown 0.6x.",
         "strategy_type": "ensemble_committee",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
-            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
-            "risk_per_trade_pct": 2.5,
+            "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "SUIUSDT"],
+            "risk_per_trade_pct": 1.5,
             "leverage": 12,
             "max_concurrent_positions": 3,
             "min_rr": 2.5,
-            "daily_loss_limit_pct": 10.0,
-            "cooldown_minutes": 30,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 40,
             "order_type": "MARKET",
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.35,
@@ -1576,7 +1576,8 @@ class BotArenaService:
                         f"🎲 SL {pos['symbol']} (${total_net_pnl:.2f}). Martingale naik ke Step {st['current_step']}/{max_steps} ({cfg.get('multiplier', 1.8)}x).",
                         pos["symbol"],
                     )
-        elif stype == "apex_quantum_sniper":
+        elif stype in ("apex_quantum_sniper", "ensemble_committee"):
+            brake_txt = "0.5x" if stype == "apex_quantum_sniper" else "0.6x"
             if outcome == "WIN":
                 st["current_streak"] = int(st.get("current_streak", 0)) + 1
                 st["best_streak"] = max(int(st.get("best_streak", 0)), st["current_streak"])
@@ -1592,7 +1593,7 @@ class BotArenaService:
             elif outcome == "LOSS":
                 st["current_streak"] = 0
                 st["consecutive_losses"] = int(st.get("consecutive_losses", 0)) + 1
-                throttle_note = " — 🛡️ Rem Drawdown AKTIF (Risk 0.5x)" if st["consecutive_losses"] >= 2 else ""
+                throttle_note = f" — 🛡️ Rem Drawdown AKTIF (Risk {brake_txt})" if st["consecutive_losses"] >= 2 else ""
                 self._add_log(
                     bot["id"],
                     "WARN",
@@ -2117,9 +2118,17 @@ class BotArenaService:
             if btc_ret6 >= 0.40 and zscore <= -1.55 and (is_bull or buy_dom >= 0.51):
                 direction = "LONG"
                 reason = f"Alt Lagging BTC +{btc_ret6:.2f}% (Z-Score {zscore:.2f} -> Catch-Up LONG)"
-            elif btc_ret6 <= -0.40 and zscore >= 1.55 and (is_bear or buy_dom <= 0.49):
-                direction = "SHORT"
-                reason = f"Alt Overextended vs BTC {btc_ret6:.2f}% (Z-Score +{zscore:.2f} -> Catch-Down SHORT)"
+            elif btc_ret6 <= -0.60 and zscore >= 1.85 and is_bear and buy_dom <= 0.46 and closes[-1] < ema9[-1]:
+                # Strict HTF 1h BTC Bearish Confirmation so we never short strong alts on tiny dips in a BTC uptrend
+                btc_1h_bear_ok = False
+                if btc_1h_candles and len(btc_1h_candles) >= 52:
+                    b1h_closed = btc_1h_candles[:-1] if not getattr(btc_1h_candles[-1], "is_closed", False) else btc_1h_candles
+                    b1h_closes = [float(c.close) for c in b1h_closed]
+                    b1h_e20, b1h_e50 = _ema(b1h_closes, 20), _ema(b1h_closes, 50)
+                    btc_1h_bear_ok = b1h_closes[-1] < b1h_e20[-1] and b1h_e20[-1] <= b1h_e50[-1] * 1.002
+                if btc_1h_bear_ok:
+                    direction = "SHORT"
+                    reason = f"Alt Overextended vs BTC {btc_ret6:.2f}% + BTC 1h Bear (Z-Score +{zscore:.2f} -> Catch-Down SHORT)"
             sl_dist = max(1.6 * atr14, live_price * 0.0080)
 
         # -----------------------------------------------------
@@ -2230,23 +2239,29 @@ class BotArenaService:
                 return None
 
         # -----------------------------------------------------
-        # MODEL 13: Ensemble AI Committee (4/5 Multi-Factor Voting)
+        # MODEL 13: Ensemble AI Committee (4/5 Multi-Factor Voting + 1h Veto + Anti-Spike)
         # -----------------------------------------------------
         elif stype == "ensemble_committee":
             if not htf_candles or len(htf_candles) < 52 or not btc_candles or len(btc_candles) < 25:
                 return None
+            # Anti-Spike Chaos Guard: never chase blowoff/whipsaw trigger bars (> 2.5x ATR)
+            if atr14 > 0 and rng > 2.5 * atr14:
+                return None
             votes = 0
+            htf_vote = 0
             reasons_bull, reasons_bear = [], []
 
-            # Vote 1: HTF 1h Trend
+            # Vote 1: HTF 1h Trend (also acts as directional veto against opposing 1h trend)
             h_closed = htf_candles[:-1] if not getattr(htf_candles[-1], "is_closed", False) else htf_candles
             h_closes = [float(c.close) for c in h_closed]
             h_e20, h_e50 = _ema(h_closes, 20), _ema(h_closes, 50)
             if h_e20[-1] > h_e50[-1] and h_closes[-1] > h_e20[-1]:
                 votes += 1
+                htf_vote = 1
                 reasons_bull.append("1hTrend")
             elif h_e20[-1] < h_e50[-1] and h_closes[-1] < h_e20[-1]:
                 votes -= 1
+                htf_vote = -1
                 reasons_bear.append("1hTrend")
 
             # Vote 2: LTF 15m Momentum Structure
@@ -2286,11 +2301,11 @@ class BotArenaService:
                 votes -= 1
                 reasons_bear.append("BTC-")
 
-            if votes >= 4:
+            if votes >= 4 and htf_vote >= 0:
                 direction = "LONG"
                 custom_step_label = f"Vote {votes}/5"
                 reason = f"Komite Sepakat {votes}/5 BULL: {', '.join(reasons_bull)}"
-            elif votes <= -4:
+            elif votes <= -4 and htf_vote <= 0:
                 direction = "SHORT"
                 custom_step_label = f"Vote {abs(votes)}/5"
                 reason = f"Komite Sepakat {abs(votes)}/5 BEAR: {', '.join(reasons_bear)}"
@@ -2457,6 +2472,11 @@ class BotArenaService:
             if consec_losses >= 2:
                 return round(max(0.3, base_risk * 0.5), 2), f"Quantum Rem 0.5x ({consec_losses}L)"
             return round(base_risk, 2), "Quantum 6-Layer"
+        if stype == "ensemble_committee":
+            consec_losses = int(st.get("consecutive_losses", 0))
+            if consec_losses >= 2:
+                return round(max(0.4, base_risk * 0.6), 2), f"Vote Rem 0.6x ({consec_losses}L)"
+            return round(base_risk, 2), "Vote 4/5 AI"
         label_map = {
             "volatility_squeeze_trailing": "Trailing+P50",
             "wall_bounce_limit": "LIMIT Maker",
@@ -2531,7 +2551,7 @@ class BotArenaService:
                 return None
 
         btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee", "apex_quantum_sniper") else None
-        btc_1h_candles = await _get_k("BTCUSDT", "1h") if stype == "apex_quantum_sniper" else None
+        btc_1h_candles = await _get_k("BTCUSDT", "1h") if stype in ("apex_quantum_sniper", "pair_btc_catchup") else None
         needs_htf_1h = stype in (
             "mtf_pullback_sniper",
             "ensemble_committee",
@@ -2948,6 +2968,11 @@ class BotArenaService:
                 break
             if sym in open_syms:
                 continue
+            # Same-Direction Correlation Cap for ensemble_committee (max 2 open trades in same direction)
+            if stype == "ensemble_committee":
+                same_dir_cnt = sum(1 for p in bot["positions"] if p.get("side") == sig["direction"])
+                if same_dir_cnt >= 2:
+                    continue
 
             eff_risk_pct, step_label = self._compute_effective_risk_pct(bot)
             if sig.get("omega_risk_pct_override"):
