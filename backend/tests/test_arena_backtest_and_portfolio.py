@@ -99,3 +99,43 @@ def test_new_arena_routes_registered():
     assert "/api/arena/bot/{bot_id}/backtest" in paths
     assert "/api/arena/bot/{bot_id}/trade-candles" in paths
     assert "/api/arena/portfolio/simulate" in paths
+
+
+def test_session_killzone_uses_candle_timestamp_and_timestop_is_anti_stagnant():
+    # 1. Verify Time-Stop does NOT kill a winning runner (+1.0R) and DOES close stagnant flat position
+    cfg = {"auto_be_enabled": False, "partial_tp_enabled": False}
+    pos_win = {
+        "id": "p_win", "symbol": "BTCUSDT", "side": "LONG", "timeframe": "15m", "status": "FILLED",
+        "entry_price": 100.0, "stop_loss": 98.0, "take_profit": 108.0, "init_sl_dist": 2.0,
+        "qty": 5.0, "orig_qty": 5.0, "margin": 50.0, "orig_margin": 50.0, "leverage": 10,
+        "be_moved": False, "partial_tp_done": False, "partial_tp2_done": False,
+        "partial_realized_pnl": 0.0, "partial_fee": 0.0, "trailing_enabled": False,
+        "trailing_active": False, "three_stage_exit": False, "time_stop_seconds": 3600,
+        "reason": "test", "step_label": "test", "opened_at": 1700000000,
+    }
+    # After 2h but price is at +1.0R (102.0) -> NOT stagnant -> must stay open
+    assert _simulate_position_on_bar(pos_win, _bar(1700007200, 101.5, 102.2, 101.4, 102.0), cfg, "MARKET") is None
+
+    # Flat stagnant price at +0.05R (100.1) after 2h -> Time-Stop Stagnant triggers!
+    res_flat = _simulate_position_on_bar(pos_win, _bar(1700007200, 100.2, 100.3, 100.0, 100.1), cfg, "MARKET")
+    assert res_flat is not None
+    assert res_flat["close_reason"] == "Time-Stop Stagnant"
+
+    # 2. Verify session_killzone evaluates London candle timestamp (09:00 UTC) regardless of current wall clock
+    svc = BotArenaService()
+    bot = svc.bots["session_killzone"]
+    # 2026-11-10 09:00 UTC = 1794301200 (London Killzone 07-11 UTC)
+    end_ts = 1794301200
+    candles = []
+    for i in range(60):
+        t = end_ts - (59 - i) * 900
+        if i < 59:
+            p = 100.0 + (0.2 if i % 2 == 0 else -0.2)
+            candles.append(SimpleNamespace(time=t, open=p, high=p + 0.4, low=p - 0.4, close=p + 0.05, volume=1000.0, taker_buy_volume=500.0, is_closed=True))
+        else:
+            # Breakout above prior 6-bar high with strong volume & buy_dom
+            candles.append(SimpleNamespace(time=t, open=100.3, high=101.6, low=100.2, close=101.5, volume=2200.0, taker_buy_volume=1500.0, is_closed=True))
+    sig = svc._evaluate_signal("session_killzone", bot, "SOLUSDT", candles, 101.5)
+    assert sig is not None
+    assert sig["direction"] == "LONG"
+    assert "London Killzone" in sig["reason"]

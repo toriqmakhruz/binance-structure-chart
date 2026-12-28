@@ -247,10 +247,8 @@ def _simulate_position_on_bar(
         roe_pct = round((total_net / orig_margin) * 100.0, 2)
 
         final_reason = reason
-        if pos.get("partial_tp2_done"):
-            final_reason = f"{reason} (+3-Stage TP1&TP2)"
-        elif pos.get("partial_tp_done"):
-            final_reason = f"{reason} (+Partial {'45%' if pos.get('three_stage_exit') else '50%'})"
+        if pos.get("partial_tp_done"):
+            final_reason = f"{reason} (+Partial 50%)"
 
         return {
             "id": pos["id"],
@@ -278,12 +276,12 @@ def _simulate_position_on_bar(
             "closed_at_str": datetime.fromtimestamp(bar_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
         }
 
-    # 1. Pending LIMIT fill check
+    # 1. Pending LIMIT fill or expiry (45m TTL / ran past TP — 1:1 with live monitor_positions)
     if pos["status"] == "NEW":
         if (is_long and lo <= entry) or (not is_long and hi >= entry):
             pos["status"] = "FILLED"
             pos["opened_at"] = bar_ts
-        elif bar_ts - int(pos["opened_at"]) > 7200:
+        elif (bar_ts - int(pos["opened_at"])) >= 2700 or (is_long and hi >= tp) or (not is_long and lo <= tp):
             return {"_cancelled": True, "margin": float(pos["margin"])}
         else:
             return None
@@ -312,7 +310,7 @@ def _simulate_position_on_bar(
     if init_risk > 0:
         partial_r = float(cfg.get("partial_tp_r", 1.2) or 1.2)
         if cfg.get("partial_tp_enabled", False) and not pos.get("partial_tp_done") and prog_best >= init_risk * partial_r:
-            frac = 0.45 if pos.get("three_stage_exit") else 0.50
+            frac = 0.50
             part_qty = _round_qty(float(pos["qty"]) * frac, best_p)
             rem_qty = _round_qty(float(pos["qty"]) - part_qty, best_p)
             if part_qty > 0 and rem_qty > 0:
@@ -334,28 +332,34 @@ def _simulate_position_on_bar(
                     pos["stop_loss"] = new_be
                     pos["be_moved"] = True
 
+        # Time-Stop (Anti-Stagnant Exit — 1:1 with live monitor_positions: only if flat & TP1 not hit)
+        ts_limit = int(pos.get("time_stop_seconds", 0) or 0)
+        if ts_limit > 0 and not pos.get("partial_tp_done") and (bar_ts - int(pos["opened_at"])) >= ts_limit:
+            prog_r = prog_close / init_risk
+            if -0.25 <= prog_r <= 0.35:
+                return _finalize(cl, "Time-Stop Stagnant")
+
         # Auto-BE without partial
         be_r = float(cfg.get("auto_be_r_trigger", 1.35) or 1.35)
         if cfg.get("auto_be_enabled", True) and not pos.get("be_moved") and prog_close >= init_risk * be_r:
-            be_buf = 1.0018 if pos.get("three_stage_exit") else 1.0016
+            be_buf = 1.0016
             new_be = _round_price(entry * be_buf) if is_long else _round_price(entry / be_buf)
             if (is_long and new_be > pos["stop_loss"]) or (not is_long and new_be < pos["stop_loss"]):
                 pos["stop_loss"] = new_be
                 pos["be_moved"] = True
 
-        # Trailing Stop for Runner bots
+        # Trailing Stop for Runner bots (1:1 improvement threshold 0.15% with live monitor_positions)
         if pos.get("trailing_enabled") and prog_close >= init_risk * 1.6:
             trail_mult = 1.0 if pos.get("three_stage_exit") else 1.25
             new_trail = _round_price(cl - init_risk * trail_mult) if is_long else _round_price(cl + init_risk * trail_mult)
-            if (is_long and new_trail > pos["stop_loss"]) or (not is_long and new_trail < pos["stop_loss"]):
+            improved = (
+                (is_long and new_trail > float(pos["stop_loss"]) * 1.0015)
+                or (not is_long and new_trail < float(pos["stop_loss"]) * 0.9985)
+            )
+            if improved:
                 pos["stop_loss"] = new_trail
                 pos["trailing_active"] = True
                 pos["be_moved"] = True
-
-    # 5. Time-Stop check
-    ts_limit = int(pos.get("time_stop_seconds", 0) or 0)
-    if ts_limit > 0 and (bar_ts - int(pos["opened_at"])) >= ts_limit:
-        return _finalize(cl, "Time-Stop Exit")
 
     return None
 
@@ -542,13 +546,8 @@ async def run_arena_bot_backtest(
         d_start_eq = w_bal
         d_tripped = False
 
-        # Adaptive entry evaluation stride for massive multi-coin 90-180d backtests (exits ALWAYS checked every bar!)
-        total_eval_load = len(timeline) * len(active_syms)
+        # 100% 1:1 Precision Mode: evaluate EVERY single closed bar (zero bar skipping!)
         eval_stride = 1
-        if total_eval_load > 45000:
-            eval_stride = 3
-        elif total_eval_load > 20000:
-            eval_stride = 2
 
         # Monotonic O(1) cursors per series
         fut_ptr = {s: 0 for s in fut_map}
@@ -644,8 +643,8 @@ async def run_arena_bot_backtest(
             open_syms = {p["symbol"] for p in o_pos}
             candidates: List[Tuple[str, float, Dict[str, Any]]] = []
 
-            btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 90) if ("BTCUSDT" in fut_map and needs_btc) else None
-            btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 75) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
+            btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in fut_map and needs_btc) else None
+            btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
 
             if stype == "directional_rs_rotator":
                 cmap = {}
@@ -656,7 +655,7 @@ async def run_arena_bot_backtest(
                     b = fut_by_ts[s].get(ts)
                     if b is None:
                         continue
-                    w = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 80)
+                    w = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 120)
                     if len(w) >= 40:
                         cmap[s] = w
                         pmap[s] = float(b.close)
@@ -678,11 +677,11 @@ async def run_arena_bot_backtest(
                     if bar is None:
                         continue
                     live_p = float(bar.close)
-                    c_ltf = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 90)
+                    c_ltf = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 120)
                     if len(c_ltf) < 65:
                         continue
-                    c_1h = _adv_slice(htf_1h_map[s], h1_times[s], h1_ptr, s, ts, 75) if (needs_htf_1h and s in htf_1h_map) else None
-                    c_4h = _adv_slice(htf_4h_map[s], h4_times[s], h4_ptr, s, ts, 65) if (needs_htf_4h and s in htf_4h_map) else None
+                    c_1h = _adv_slice(htf_1h_map[s], h1_times[s], h1_ptr, s, ts, 120) if (needs_htf_1h and s in htf_1h_map) else None
+                    c_4h = _adv_slice(htf_4h_map[s], h4_times[s], h4_ptr, s, ts, 120) if (needs_htf_4h and s in htf_4h_map) else None
                     xr = _proxy_xray_from_window(c_ltf) if needs_proxy_xray else None
 
                     sig = None

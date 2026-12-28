@@ -1491,10 +1491,8 @@ class BotArenaService:
         orig_margin = float(pos.get("orig_margin", margin) or margin)
         roe_pct = round((total_net_pnl / orig_margin) * 100.0, 2) if orig_margin > 0 else 0.0
 
-        if pos.get("partial_tp2_done"):
-            final_reason = f"{reason} (+3-Stage TP1&TP2)"
-        elif pos.get("partial_tp_done"):
-            final_reason = f"{reason} (+Partial {'45%' if pos.get('three_stage_exit') else '50%'})"
+        if pos.get("partial_tp_done"):
+            final_reason = f"{reason} (+Partial 50%)"
         else:
             final_reason = reason
         outcome = "WIN" if total_net_pnl > 0 else ("LOSS" if total_net_pnl < 0 else "BE")
@@ -1742,35 +1740,15 @@ class BotArenaService:
                 init_risk_dist = float(pos.get("init_sl_dist", abs(ep - sl)))
                 prog = (cur_p - ep) if is_long else (ep - cur_p)
 
-                # 4. Partial Take Profit (Stage 1: 45% for 3-Stage Quantum, 50% for standard bots)
+                # 4. Partial Take Profit (Single clean 50% Partial TP + BE+; Stage-2 TP2 removed)
                 if cfg.get("partial_tp_enabled") and not pos.get("partial_tp_done") and init_risk_dist > 0:
                     p_r = float(cfg.get("partial_tp_r", 1.2))
                     if prog >= init_risk_dist * p_r:
-                        if pos.get("three_stage_exit"):
-                            self._execute_partial_tp(bot, pos, cur_p, p_r, close_fraction=0.45, stage_label="TP1 Stage-1 (45%)")
-                        else:
-                            self._execute_partial_tp(bot, pos, cur_p, p_r)
+                        self._execute_partial_tp(bot, pos, cur_p, p_r)
                         changed = True
                         continue
 
-                # 4B. 3-Stage Exit Stage 2 (Close ~30% original = 54.5% remaining at +2.1R & lock SL at +1.0R!)
-                if pos.get("three_stage_exit") and pos.get("partial_tp_done") and not pos.get("partial_tp2_done") and init_risk_dist > 0:
-                    if prog >= init_risk_dist * 2.1:
-                        lock_sl = (ep + init_risk_dist * 1.0) if is_long else (ep - init_risk_dist * 1.0)
-                        self._execute_partial_tp(
-                            bot,
-                            pos,
-                            cur_p,
-                            2.1,
-                            close_fraction=0.545,
-                            stage_label="TP2 Stage-2 (30%)",
-                            new_sl_override=lock_sl,
-                            mark_stage2=True,
-                        )
-                        changed = True
-                        continue
-
-                # 4C. Time-Stop (Anti-Stagnant Exit for flat positions after N candles without hitting TP1)
+                # 4B. Time-Stop (Anti-Stagnant Exit for flat positions after N candles without hitting TP1)
                 ts_sec = int(pos.get("time_stop_seconds", 0) or 0)
                 if ts_sec > 0 and not pos.get("partial_tp_done") and init_risk_dist > 0:
                     elapsed_sec = int(time.time()) - int(pos.get("opened_at", 0) or 0)
@@ -2195,8 +2173,9 @@ class BotArenaService:
         # MODEL 11: Session Killzone Breakout (London & NY Opening Range)
         # -----------------------------------------------------
         elif stype == "session_killzone_breakout":
-            utc_now = datetime.now(timezone.utc)
-            utc_hour = utc_now.hour + utc_now.minute / 60.0
+            # Use closed candle UTC timestamp so Live & Historical Backtest behave 100% identically
+            bar_dt = datetime.fromtimestamp(c_time, tz=timezone.utc) if c_time > 0 else datetime.now(timezone.utc)
+            utc_hour = bar_dt.hour + bar_dt.minute / 60.0
             in_london = 7.0 <= utc_hour <= 11.0     # 14:00 - 18:00 WIB
             in_ny = 13.0 <= utc_hour <= 17.5        # 20:00 - 00:30 WIB
             if not (in_london or in_ny):
