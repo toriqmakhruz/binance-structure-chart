@@ -25,7 +25,11 @@ from .alpha_suite_engines import (
     evaluate_leader_laggard_batch,
     evaluate_spot_led_alpha,
 )
+from .macro_regime_compass import evaluate_macro_gate
 from .omega_quant_engine import evaluate_omega_quant
+
+MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
+MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
 
 INTERVAL_SECONDS: Dict[str, int] = {
     "1m": 60,
@@ -228,12 +232,14 @@ def _simulate_position_on_bar(
     cl = float(bar.close)
     bar_ts = int(bar.time)
 
-    exit_fee_rate = 0.0005 if order_type == "MARKET" else 0.0003
-    entry_fee_rate = 0.0005 if order_type == "MARKET" else 0.0002
+    entry_fee_rate = 0.0002 if order_type == "LIMIT" else 0.0005
 
     def _finalize(exit_price: float, reason: str) -> Dict[str, Any]:
-        # Apply small adverse slippage on SL/market exits
-        slip = 0.00015 if ("Stop Loss" in reason or order_type == "MARKET") else 0.0
+        # Take Profit is a resting LIMIT Maker order (0.02%, zero adverse slippage);
+        # Stop Loss / BE / Trailing / Time-Stop is a Taker Stop-Market order (0.05% + small slippage).
+        is_tp_maker = "Take Profit" in reason
+        exit_fee_rate = 0.0002 if is_tp_maker else 0.0005
+        slip = 0.0 if is_tp_maker else 0.00015
         eff_exit = exit_price * (1.0 - slip) if is_long else exit_price * (1.0 + slip)
         eff_exit = _round_price(eff_exit)
 
@@ -316,7 +322,8 @@ def _simulate_position_on_bar(
             if part_qty > 0 and rem_qty > 0:
                 ptp_price = _round_price(entry + init_risk * partial_r) if is_long else _round_price(entry - init_risk * partial_r)
                 gross_p = (ptp_price - entry) * part_qty if is_long else (entry - ptp_price) * part_qty
-                fee_p = (entry * part_qty * entry_fee_rate) + (ptp_price * part_qty * exit_fee_rate)
+                # Partial TP is a resting LIMIT reduceOnly order (Maker 0.02%)
+                fee_p = (entry * part_qty * entry_fee_rate) + (ptp_price * part_qty * 0.0002)
                 net_p = gross_p - fee_p
                 released_margin = round(float(pos["margin"]) * frac, 2)
                 pos["qty"] = rem_qty
@@ -419,6 +426,7 @@ async def run_arena_bot_backtest(
         "apex_regime_runner",
         "pair_btc_catchup",
     )
+    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES
     needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
@@ -467,6 +475,8 @@ async def run_arena_bot_backtest(
             fetch_tasks.append(_fetch_one(s, "1h", "futures", htf_1h_map))
         if needs_htf_4h and s in symbols:
             fetch_tasks.append(_fetch_one(s, "4h", "futures", htf_4h_map))
+    if needs_btc_4h and not (needs_htf_4h and "BTCUSDT" in symbols):
+        fetch_tasks.append(_fetch_one("BTCUSDT", "4h", "futures", htf_4h_map))
 
     await asyncio.gather(*fetch_tasks)
 
@@ -645,6 +655,7 @@ async def run_arena_bot_backtest(
 
             btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in fut_map and needs_btc) else None
             btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
+            btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
 
             if stype == "directional_rs_rotator":
                 cmap = {}
@@ -752,11 +763,22 @@ async def run_arena_bot_backtest(
                     if same_dir >= 2:
                         continue
 
+                # Global Macro Regime & Anti-Chop Compass Gate (BTC 4h) — 1:1 with live scan_bot
+                macro_risk_mult = 1.0
+                if stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES:
+                    m_mode = "strict_trend" if stype in MACRO_STRICT_STYPES else "pullback_guard"
+                    m_ok, macro_risk_mult, m_tag = evaluate_macro_gate(sig["direction"], btc_4h, mode=m_mode)
+                    if not m_ok:
+                        continue
+                    sig["reason"] = f"{sig.get('reason', '')} | [{m_tag}]"
+
                 eff_risk, step_label = arena_service._compute_effective_risk_pct(s_bot)
                 if sig.get("omega_risk_pct_override"):
                     eff_risk = float(sig["omega_risk_pct_override"])
                 elif sig.get("risk_tier_multiplier"):
                     eff_risk = round(min(5.0, eff_risk * float(sig["risk_tier_multiplier"])), 2)
+                if macro_risk_mult < 0.99:
+                    eff_risk = round(max(0.35, eff_risk * macro_risk_mult), 2)
                 if sig.get("custom_step_label"):
                     step_label = str(sig["custom_step_label"])
 
@@ -766,6 +788,9 @@ async def run_arena_bot_backtest(
 
                 is_long = sig["direction"] == "LONG"
                 sig_entry = float(sig["entry_price"])
+                if order_type == "LIMIT" and abs(sig_entry - live_p) / max(1e-9, live_p) < 0.0005:
+                    pb_offset = float(sig["sl_dist"]) * 0.14
+                    sig_entry = _round_price(live_p - pb_offset) if is_long else _round_price(live_p + pb_offset)
                 is_limit = order_type == "LIMIT" and (
                     (is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005)
                 )

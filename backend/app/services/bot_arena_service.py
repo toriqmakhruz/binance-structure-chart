@@ -35,6 +35,10 @@ from ..analysis.alpha_suite_engines import (
     evaluate_leader_laggard_batch,
     evaluate_apex_regime_rider,
 )
+from ..analysis.macro_regime_compass import evaluate_macro_gate
+
+MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
+MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -548,19 +552,19 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "RSI Range-Shift Cardwell",
         "badge": "RSI 40/50",
         "accent": "rsi_cyan",
-        "description": "Anti-melawan tren (1h+15m): Uptrend 1h HANYA buy pantulan RSI 40-48; Downtrend 1h HANYA sell penolakan RSI 52-60.",
+        "description": "Anti-melawan tren (BTC 4h Macro Compass + 1h + 15m): Smart Pullback LIMIT Maker (0.02%) di zona RSI 40-50/52-60 + Asymmetric Trailing Runner 3.2R.",
         "strategy_type": "rsi_range_shift_only",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
             "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT"],
-            "risk_per_trade_pct": 2.0,
+            "risk_per_trade_pct": 1.0,
             "leverage": 12,
-            "max_concurrent_positions": 3,
-            "min_rr": 2.2,
-            "daily_loss_limit_pct": 10.0,
-            "cooldown_minutes": 25,
-            "order_type": "MARKET",
+            "max_concurrent_positions": 2,
+            "min_rr": 3.2,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 75,
+            "order_type": "LIMIT",
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.35,
             "partial_tp_enabled": True,
@@ -626,18 +630,18 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "SMC Institutional Master (5-Layer)",
         "badge": "SMC MASTER",
         "accent": "smc_emerald",
-        "description": "Smart Money Concept Top-Down 5-Layer (TF 15m + Bias 1H): Premium/Discount Zone + Liquidity Sweep + Fresh Order Block/FVG + Orderflow Guard + 3-Stage Exit & Macro Kill-Switch.",
+        "description": "Smart Money Concept Top-Down 5-Layer + BTC 4h Macro Compass + Smart Pullback LIMIT Maker (0.02%): Premium/Discount + Liquidity Sweep + Fresh OB/FVG + Chandelier Runner.",
         "strategy_type": "smc_institutional_master",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
             "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "BNBUSDT"],
-            "risk_per_trade_pct": 1.5,
+            "risk_per_trade_pct": 1.25,
             "leverage": 12,
-            "max_concurrent_positions": 3,
-            "min_rr": 2.2,
-            "daily_loss_limit_pct": 8.0,
-            "cooldown_minutes": 20,
+            "max_concurrent_positions": 2,
+            "min_rr": 2.4,
+            "daily_loss_limit_pct": 6.0,
+            "cooldown_minutes": 45,
             "order_type": "MARKET",
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.2,
@@ -733,17 +737,17 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "Macro Swing Turtle (1h+4h)",
         "badge": "TURTLE 1h",
         "accent": "turtle_emerald",
-        "description": "CTA Trend Follower jangka menengah (irit fee!): Breakout Donchian 20-bar di 1h searah tren 4h + SL lebar anti-noise & 3-Stage Chandelier Trailing 1:5+.",
+        "description": "CTA Trend Follower (super irit fee!): Breakout Donchian 20-bar di 1h + BTC 4h Macro & Anti-Chop ADX Shield + Chandelier Trailing Runner 1:5.",
         "strategy_type": "macro_swing_turtle",
         "default_config": {
             "enabled": True,
             "timeframe": "1h",
             "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT"],
-            "risk_per_trade_pct": 2.0,
+            "risk_per_trade_pct": 1.2,
             "leverage": 8,
-            "max_concurrent_positions": 3,
+            "max_concurrent_positions": 2,
             "min_rr": 5.0,
-            "daily_loss_limit_pct": 10.0,
+            "daily_loss_limit_pct": 6.0,
             "cooldown_minutes": 120,
             "order_type": "MARKET",
             "auto_be_enabled": True,
@@ -901,18 +905,18 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "LEADER-LAGGARD RS Rotator",
         "badge": "RS ROTATOR",
         "accent": "emerald",
-        "description": "Cross-Sectional Momentum Factor searah rezim BTC (1h+15m): otomatis diam saat BTC choppy, hanya LONG Top-2 koin terkuat (Leader) saat BTC bullish dan hanya SHORT Bottom-2 koin terlemah (Laggard) saat BTC bearish.",
+        "description": "Cross-Sectional Momentum Factor searah BTC 4h Macro & Anti-Chop Compass: otomatis tidur saat BTC choppy, hanya LONG Top-2 Leader saat Macro Bull & SHORT Bottom-2 Laggard saat Macro Bear.",
         "strategy_type": "directional_rs_rotator",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
             "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
-            "risk_per_trade_pct": 1.5,
+            "risk_per_trade_pct": 1.2,
             "leverage": 10,
             "max_concurrent_positions": 2,
-            "min_rr": 2.2,
+            "min_rr": 2.4,
             "daily_loss_limit_pct": 6.0,
-            "cooldown_minutes": 45,
+            "cooldown_minutes": 60,
             "order_type": "MARKET",
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.2,
@@ -930,19 +934,19 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "name": "APEX REGIME RIDER Runner",
         "badge": "REGIME RIDER",
         "accent": "violet",
-        "description": "Evolusi juara #1 & #2 Arena: gabungkan Cardwell RSI Regime Shift 15m + konfirmasi tren 1h + pelepasan Volatility Squeeze, lalu kunci profit bertahap & biarkan sisa posisi berlari 4.2R lewat Chandelier Trailing Runner.",
+        "description": "Evolusi juara Arena + BTC 4h Macro Compass + Smart Pullback LIMIT Maker (0.02%): Cardwell RSI Regime 15m + tren 1h + Squeeze Release & Chandelier Runner 4.2R.",
         "strategy_type": "apex_regime_runner",
         "default_config": {
             "enabled": True,
             "timeframe": "15m",
             "watchlist": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "DOGEUSDT", "SUIUSDT", "XRPUSDT", "AVAXUSDT", "BNBUSDT", "LINKUSDT", "ADAUSDT"],
-            "risk_per_trade_pct": 1.5,
+            "risk_per_trade_pct": 1.0,
             "leverage": 10,
-            "max_concurrent_positions": 3,
+            "max_concurrent_positions": 2,
             "min_rr": 2.5,
             "daily_loss_limit_pct": 6.0,
-            "cooldown_minutes": 45,
-            "order_type": "MARKET",
+            "cooldown_minutes": 60,
+            "order_type": "LIMIT",
             "auto_be_enabled": True,
             "auto_be_r_trigger": 1.2,
             "partial_tp_enabled": True,
@@ -1428,7 +1432,8 @@ class BotArenaService:
         diff = (cur_p - ep) if is_long else (ep - cur_p)
         gross = diff * close_qty
         entry_fee_rate = 0.0002 if order_type == "LIMIT" else 0.0005
-        fee = round(ep * close_qty * entry_fee_rate + cur_p * close_qty * 0.0005, 4)
+        # Partial TP is a resting LIMIT reduceOnly order on Binance Futures (Maker fee 0.02%)
+        fee = round(ep * close_qty * entry_fee_rate + cur_p * close_qty * 0.0002, 4)
         net_part = round(gross - fee, 2)
 
         bot["wallet_usdt"] = round(max(0.0, float(bot["wallet_usdt"]) + close_margin + net_part), 2)
@@ -1477,7 +1482,9 @@ class BotArenaService:
         diff = (close_price - ep) if is_long else (ep - close_price)
         gross_rem = round(diff * qty, 4)
         entry_fee_rate = 0.0002 if order_type == "LIMIT" else 0.0005
-        fee_rem = round(ep * qty * entry_fee_rate + close_price * qty * 0.0005, 4)
+        # Take Profit is a resting LIMIT order (Maker 0.02%); SL / BE / Trailing / Market close is Taker (0.05%)
+        exit_fee_rate = 0.0002 if "Take Profit" in reason else 0.0005
+        fee_rem = round(ep * qty * entry_fee_rate + close_price * qty * exit_fee_rate, 4)
         net_rem = round(gross_rem - fee_rem, 2)
 
         bot["wallet_usdt"] = round(max(0.0, float(bot["wallet_usdt"]) + margin + net_rem), 2)
@@ -2358,7 +2365,7 @@ class BotArenaService:
                 "rsi_range_shift_only": "range_shift",
                 "rsi_failure_swing_only": "failure_swing",
             }
-            return evaluate_rsi_signal(
+            res = evaluate_rsi_signal(
                 mode=rsi_mode_map[stype],
                 symbol=symbol,
                 htf_candles=htf_candles or [],
@@ -2367,6 +2374,9 @@ class BotArenaService:
                 min_rr=min_rr,
                 rt_fee_rate=rt_fee_rate,
             )
+            if res and stype == "rsi_range_shift_only":
+                res["trailing_enabled"] = True
+            return res
 
         # -----------------------------------------------------
         # MODEL 22: APEX Quantum Sniper (6-Layer Institutional Quant Pipeline)
@@ -2551,6 +2561,11 @@ class BotArenaService:
 
         btc_candles = await _get_k("BTCUSDT", tf) if stype in ("pair_btc_catchup", "ensemble_committee", "apex_quantum_sniper") else None
         btc_1h_candles = await _get_k("BTCUSDT", "1h") if stype in ("apex_quantum_sniper", "pair_btc_catchup") else None
+        btc_4h_candles = (
+            await _get_k("BTCUSDT", "4h")
+            if stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES
+            else None
+        )
         needs_htf_1h = stype in (
             "mtf_pullback_sniper",
             "ensemble_committee",
@@ -2973,11 +2988,22 @@ class BotArenaService:
                 if same_dir_cnt >= 2:
                     continue
 
+            # Global Macro Regime & Anti-Chop Compass Gate (BTC 4h) for the 5 Fase-2 Core Pods
+            macro_risk_mult = 1.0
+            if stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES:
+                m_mode = "strict_trend" if stype in MACRO_STRICT_STYPES else "pullback_guard"
+                m_ok, macro_risk_mult, m_tag = evaluate_macro_gate(sig["direction"], btc_4h_candles, mode=m_mode)
+                if not m_ok:
+                    continue
+                sig["reason"] = f"{sig.get('reason', '')} | [{m_tag}]"
+
             eff_risk_pct, step_label = self._compute_effective_risk_pct(bot)
             if sig.get("omega_risk_pct_override"):
                 eff_risk_pct = float(sig["omega_risk_pct_override"])
             elif sig.get("risk_tier_multiplier"):
                 eff_risk_pct = round(min(5.0, eff_risk_pct * float(sig["risk_tier_multiplier"])), 2)
+            if macro_risk_mult < 0.99:
+                eff_risk_pct = round(max(0.35, eff_risk_pct * macro_risk_mult), 2)
             if sig.get("custom_step_label"):
                 step_label = str(sig["custom_step_label"])
 
@@ -2991,6 +3017,11 @@ class BotArenaService:
             is_long = sig["direction"] == "LONG"
 
             sig_entry = float(sig["entry_price"])
+            # Smart Pullback Maker-Limit: if bot uses LIMIT and signal didn't set a pullback entry yet,
+            # place resting limit at 0.14 * sl_dist retracement (0.02% Maker fee + improved entry price!)
+            if order_type == "LIMIT" and abs(sig_entry - live_p) / max(1e-9, live_p) < 0.0005:
+                pb_offset = float(sig["sl_dist"]) * 0.14
+                sig_entry = _round_price(live_p - pb_offset) if is_long else _round_price(live_p + pb_offset)
             is_pending_limit = (
                 order_type == "LIMIT"
                 and ((is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005))
