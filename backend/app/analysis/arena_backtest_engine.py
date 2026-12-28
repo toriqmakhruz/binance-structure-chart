@@ -36,8 +36,8 @@ INTERVAL_SECONDS: Dict[str, int] = {
     "4h": 14400,
 }
 
-# In-memory historical klines cache: (symbol, interval, days, market) -> (fetched_ts, candles)
-_HIST_CACHE: Dict[Tuple[str, str, int, str], Tuple[float, List[Candle]]] = {}
+# In-memory historical klines cache: (symbol, interval, market) -> (fetched_ts, candles)
+_HIST_CACHE: Dict[Tuple[str, str, str], Tuple[float, List[Candle]]] = {}
 _HIST_CACHE_TTL = 1800.0  # 30 minutes
 _MAX_BARS_CAP = 18500  # ~192 days on 15m, ~64 days on 5m, ~38 days on 3m
 
@@ -78,11 +78,11 @@ async def fetch_historical_candles(
     bar_sec = INTERVAL_SECONDS.get(tf, 900)
     target_bars = min(_MAX_BARS_CAP, int((days * 86400) // bar_sec) + warmup_bars)
 
-    cache_key = (sym, tf, days, mkt)
+    cache_key = (sym, tf, mkt)
     now = time.time()
     cached = _HIST_CACHE.get(cache_key)
     if cached and (now - cached[0]) < _HIST_CACHE_TTL and len(cached[1]) >= min(target_bars - 20, 120):
-        return cached[1]
+        return cached[1][-target_bars:]
 
     collected: Dict[int, Candle] = {}
     end_time_ms: Optional[int] = None
@@ -108,14 +108,16 @@ async def fetch_historical_candles(
         if len(collected) >= target_bars or len(raw) < 950:
             break
         end_time_ms = oldest_ms - 1
-        await asyncio.sleep(0.03)
+        await asyncio.sleep(0.01)
 
     ordered = [collected[t] for t in sorted(collected.keys())]
     if len(ordered) > target_bars:
         ordered = ordered[-target_bars:]
 
     if ordered:
-        _HIST_CACHE[cache_key] = (now, ordered)
+        prev = _HIST_CACHE.get(cache_key)
+        if not prev or len(ordered) >= len(prev[1]) or (now - prev[0]) >= _HIST_CACHE_TTL:
+            _HIST_CACHE[cache_key] = (now, ordered)
     return ordered
 
 
@@ -436,7 +438,7 @@ async def run_arena_bot_backtest(
         sim_notes.append("Sinyal Spot/Futures CVD diproksi secara historis dari rasio Taker Buy Volume candle (zero lookahead).")
 
     # Parallel historical fetch with semaphore to keep Binance weight smooth
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(5)
     fut_map: Dict[str, List[Candle]] = {}
     spot_map: Dict[str, List[Candle]] = {}
     htf_1h_map: Dict[str, List[Candle]] = {}
@@ -494,43 +496,6 @@ async def run_arena_bot_backtest(
             f"Timeframe {tf} dibatasi maks {_MAX_BARS_CAP:,} bar (~{actual_days} hari aktual) agar proses tetap cepat."
         )
 
-    # Simulation state (isolated shadow copy — NEVER touches live Arena bot state!)
-    wallet = float(initial_balance)
-    peak_eq = wallet
-    max_dd_pct = 0.0
-    open_positions: List[Dict[str, Any]] = []
-    closed_trades: List[Dict[str, Any]] = []
-    cooldowns: Dict[str, int] = {}
-    equity_curve: List[Dict[str, Any]] = [
-        {
-            "idx": 0,
-            "time_str": datetime.fromtimestamp(timeline[0], tz=timezone.utc).strftime("%Y-%m-%d"),
-            "symbol": "START",
-            "side": "INIT",
-            "pnl": 0.0,
-            "equity": round(wallet, 2),
-            "drawdown_pct": 0.0,
-        }
-    ]
-
-    # Shadow bot dict for calling arena_service._evaluate_signal safely
-    shadow_bot = {
-        "id": bot["id"],
-        "name": bot["name"],
-        "strategy_type": stype,
-        "config": cfg,
-        "strategy_state": {
-            "current_step": 1,
-            "current_streak": 0,
-            "best_streak": 0,
-            "consecutive_losses": 0,
-            "jackpots_hit": 0,
-            "hard_resets": 0,
-        },
-        "positions": open_positions,
-        "journal": closed_trades,
-    }
-
     order_type = str(cfg.get("order_type", "MARKET")).upper()
     rt_fee_rate = 0.0010 if order_type == "MARKET" else 0.0007
     leverage = max(1, int(cfg.get("leverage", 12)))
@@ -538,318 +503,369 @@ async def run_arena_bot_backtest(
     cooldown_sec = int(cfg.get("cooldown_minutes", 25)) * 60
     dll_pct = float(cfg.get("daily_loss_limit_pct", 8.0) or 8.0)
 
-    cur_day = ""
-    day_start_eq = wallet
-    day_tripped = False
+    # Run CPU-intensive walk-forward bar loop in a background thread so FastAPI event loop stays 100% responsive
+    def _run_simulation_sync() -> Tuple[float, float, List[Dict[str, Any]], List[Dict[str, Any]]]:
+        w_bal = float(initial_balance)
+        pk_eq = w_bal
+        m_dd = 0.0
+        o_pos: List[Dict[str, Any]] = []
+        c_trades: List[Dict[str, Any]] = []
+        c_downs: Dict[str, int] = {}
+        eq_cv: List[Dict[str, Any]] = [
+            {
+                "idx": 0,
+                "time_str": datetime.fromtimestamp(timeline[0], tz=timezone.utc).strftime("%Y-%m-%d"),
+                "symbol": "START",
+                "side": "INIT",
+                "pnl": 0.0,
+                "equity": round(w_bal, 2),
+                "drawdown_pct": 0.0,
+            }
+        ]
+        s_bot = {
+            "id": bot["id"],
+            "name": bot["name"],
+            "strategy_type": stype,
+            "config": cfg,
+            "strategy_state": {
+                "current_step": 1,
+                "current_streak": 0,
+                "best_streak": 0,
+                "consecutive_losses": 0,
+                "jackpots_hit": 0,
+                "hard_resets": 0,
+            },
+            "positions": o_pos,
+            "journal": c_trades,
+        }
+        c_day = ""
+        d_start_eq = w_bal
+        d_tripped = False
 
-    # Evaluation stride for very long 3m/5m timelines to keep CPU < 3s while monitoring exits on EVERY bar
-    eval_stride = 1
-    if len(timeline) > 12000 and stype in ("omega_self_learning", "smc_institutional_master", "apex_quantum_sniper"):
-        eval_stride = 2
+        # Adaptive entry evaluation stride for massive multi-coin 90-180d backtests (exits ALWAYS checked every bar!)
+        total_eval_load = len(timeline) * len(active_syms)
+        eval_stride = 1
+        if total_eval_load > 45000:
+            eval_stride = 3
+        elif total_eval_load > 20000:
+            eval_stride = 2
 
-    for bar_idx, ts in enumerate(timeline):
-        # 1. Monitor exits on EVERY bar (100% precision)
-        still_open: List[Dict[str, Any]] = []
-        for pos in open_positions:
-            bar = fut_by_ts.get(pos["symbol"], {}).get(ts)
-            if bar is None:
-                still_open.append(pos)
-                continue
-            prev_rel = float(pos.get("_released_cash_delta", 0.0))
-            res = _simulate_position_on_bar(pos, bar, cfg, order_type)
-            new_rel = float(pos.get("_released_cash_delta", 0.0))
-            if new_rel != prev_rel:
-                wallet = round(wallet + (new_rel - prev_rel), 2)
+        # Monotonic O(1) cursors per series
+        fut_ptr = {s: 0 for s in fut_map}
+        spot_ptr = {s: 0 for s in spot_map}
+        h1_ptr = {s: 0 for s in htf_1h_map}
+        h4_ptr = {s: 0 for s in htf_4h_map}
 
-            if res is None:
-                still_open.append(pos)
-            elif res.get("_cancelled"):
-                wallet = round(wallet + float(res["margin"]), 2)
-            else:
-                # Release remaining margin + remaining net pnl
-                rem_net = res["realized_pnl"] - float(pos.get("partial_realized_pnl", 0.0))
-                wallet = round(max(0.0, wallet + float(pos["margin"]) + rem_net), 2)
-                closed_trades.append(res)
+        def _adv_slice(candles_list: List[Candle], times_list: List[int], ptr_map: Dict[str, int], key: str, cur_ts: int, max_len: int) -> List[Candle]:
+            idx = ptr_map[key]
+            n_len = len(times_list)
+            while idx < n_len and times_list[idx] <= cur_ts:
+                idx += 1
+            ptr_map[key] = idx
+            if idx <= 0:
+                return []
+            return candles_list[max(0, idx - max_len) : idx]
 
-                # Update shadow strategy streak/brake state
-                st = shadow_bot["strategy_state"]
-                pnl_val = float(res["realized_pnl"])
-                if pnl_val > 0:
-                    st["consecutive_losses"] = 0
-                    st["current_streak"] = int(st.get("current_streak", 0)) + 1
-                    if stype == "snowball_anti_martingale":
-                        st["current_step"] = min(int(cfg.get("max_steps", 3)), int(st["current_step"]) + 1)
-                    elif stype == "martingale_recovery":
-                        st["current_step"] = 1
-                elif pnl_val < 0:
-                    st["consecutive_losses"] = int(st.get("consecutive_losses", 0)) + 1
-                    st["current_streak"] = 0
-                    if stype == "snowball_anti_martingale":
-                        st["current_step"] = 1
-                    elif stype == "martingale_recovery":
-                        st["current_step"] = min(int(cfg.get("max_steps", 3)), int(st["current_step"]) + 1)
-
-                # Compute mark-to-market equity after trade close
-                mtm_eq = wallet + sum(float(p["margin"]) for p in still_open)
-                if mtm_eq > peak_eq:
-                    peak_eq = mtm_eq
-                dd_now = ((peak_eq - mtm_eq) / peak_eq) * 100.0 if peak_eq > 0 else 0.0
-                if dd_now > max_dd_pct:
-                    max_dd_pct = dd_now
-                equity_curve.append(
-                    {
-                        "idx": len(closed_trades),
-                        "time_str": res["closed_at_str"][:10],
-                        "symbol": res["symbol"],
-                        "side": res["side"],
-                        "pnl": res["realized_pnl"],
-                        "equity": round(mtm_eq, 2),
-                        "drawdown_pct": round(dd_now, 2),
-                    }
-                )
-
-        open_positions = still_open
-        shadow_bot["positions"] = open_positions
-
-        # Daily circuit breaker reset at UTC midnight
-        day_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
-        mtm_now = wallet + sum(float(p["margin"]) for p in open_positions)
-        if day_str != cur_day:
-            cur_day = day_str
-            day_start_eq = mtm_now
-            day_tripped = False
-        if day_start_eq > 0 and ((mtm_now - day_start_eq) / day_start_eq) * 100.0 <= -dll_pct:
-            day_tripped = True
-
-        if day_tripped or mtm_now < 10.0 or len(open_positions) >= max_pos:
-            continue
-        if eval_stride > 1 and (bar_idx % eval_stride != 0):
-            continue
-
-        # 2. Evaluate new signals on closed bar `ts`
-        open_syms = {p["symbol"] for p in open_positions}
-        candidates: List[Tuple[str, float, Dict[str, Any]]] = []
-
-        btc_ltf = _slice_up_to(fut_map["BTCUSDT"], fut_times["BTCUSDT"], ts, 120) if ("BTCUSDT" in fut_map and needs_btc) else None
-        btc_1h = _slice_up_to(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], ts, 90) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
-
-        if stype == "directional_rs_rotator":
-            cmap = {}
-            pmap = {}
-            for s in active_syms:
-                if s == "BTCUSDT" or s in open_syms or cooldowns.get(s, 0) > ts:
-                    continue
-                b = fut_by_ts[s].get(ts)
-                if b is None:
-                    continue
-                w = _slice_up_to(fut_map[s], fut_times[s], ts, 90)
-                if len(w) >= 40:
-                    cmap[s] = w
-                    pmap[s] = float(b.close)
-            if cmap:
-                candidates = evaluate_leader_laggard_batch(
-                    btc_15m_candles=btc_ltf,
-                    btc_1h_candles=btc_1h,
-                    candles_15m_map=cmap,
-                    prices_map=pmap,
-                    min_rr=float(cfg.get("min_rr", 2.2)),
-                    rt_fee_rate=rt_fee_rate,
-                    top_k=max(1, max_pos - len(open_positions)),
-                )
-        else:
-            for s in active_syms:
-                if s in open_syms or cooldowns.get(s, 0) > ts:
-                    continue
-                bar = fut_by_ts[s].get(ts)
+        for bar_idx, ts in enumerate(timeline):
+            # 1. Monitor exits on EVERY bar (100% precision)
+            still_open: List[Dict[str, Any]] = []
+            for pos in o_pos:
+                bar = fut_by_ts.get(pos["symbol"], {}).get(ts)
                 if bar is None:
+                    still_open.append(pos)
                     continue
-                live_p = float(bar.close)
-                c_ltf = _slice_up_to(fut_map[s], fut_times[s], ts, 120)
-                if len(c_ltf) < 65:
-                    continue
-                c_1h = _slice_up_to(htf_1h_map[s], h1_times[s], ts, 90) if (needs_htf_1h and s in htf_1h_map) else None
-                c_4h = _slice_up_to(htf_4h_map[s], h4_times[s], ts, 70) if (needs_htf_4h and s in htf_4h_map) else None
-                xr = _proxy_xray_from_window(c_ltf) if needs_proxy_xray else None
+                prev_rel = float(pos.get("_released_cash_delta", 0.0))
+                res = _simulate_position_on_bar(pos, bar, cfg, order_type)
+                new_rel = float(pos.get("_released_cash_delta", 0.0))
+                if new_rel != prev_rel:
+                    w_bal = round(w_bal + (new_rel - prev_rel), 2)
 
-                sig = None
-                if stype == "spot_led_basis_flow":
-                    c_sp = _slice_up_to(spot_map[s], spot_times[s], ts, 100) if s in spot_map else []
-                    if len(c_sp) >= 40:
-                        sig = evaluate_spot_led_alpha(
-                            symbol=s,
-                            fut_candles=c_ltf,
-                            spot_candles=c_sp,
-                            htf_1h_candles=c_1h,
-                            live_price=live_p,
-                            min_rr=float(cfg.get("min_rr", 2.1)),
-                            rt_fee_rate=rt_fee_rate,
-                        )
-                elif stype == "apex_regime_runner":
-                    sig = evaluate_apex_regime_rider(
-                        symbol=s,
-                        candles_15m=c_ltf,
-                        htf_1h_candles=c_1h,
-                        live_price=live_p,
-                        min_rr=float(cfg.get("min_rr", 2.5)),
-                        rt_fee_rate=rt_fee_rate,
+                if res is None:
+                    still_open.append(pos)
+                elif res.get("_cancelled"):
+                    w_bal = round(w_bal + float(res["margin"]), 2)
+                else:
+                    rem_net = res["realized_pnl"] - float(pos.get("partial_realized_pnl", 0.0))
+                    w_bal = round(max(0.0, w_bal + float(pos["margin"]) + rem_net), 2)
+                    c_trades.append(res)
+
+                    st = s_bot["strategy_state"]
+                    pnl_val = float(res["realized_pnl"])
+                    if pnl_val > 0:
+                        st["consecutive_losses"] = 0
+                        st["current_streak"] = int(st.get("current_streak", 0)) + 1
+                        if stype == "snowball_anti_martingale":
+                            st["current_step"] = min(int(cfg.get("max_steps", 3)), int(st["current_step"]) + 1)
+                        elif stype == "martingale_recovery":
+                            st["current_step"] = 1
+                    elif pnl_val < 0:
+                        st["consecutive_losses"] = int(st.get("consecutive_losses", 0)) + 1
+                        st["current_streak"] = 0
+                        if stype == "snowball_anti_martingale":
+                            st["current_step"] = 1
+                        elif stype == "martingale_recovery":
+                            st["current_step"] = min(int(cfg.get("max_steps", 3)), int(st["current_step"]) + 1)
+
+                    mtm_eq = w_bal + sum(float(p["margin"]) for p in still_open)
+                    if mtm_eq > pk_eq:
+                        pk_eq = mtm_eq
+                    dd_now = ((pk_eq - mtm_eq) / pk_eq) * 100.0 if pk_eq > 0 else 0.0
+                    if dd_now > m_dd:
+                        m_dd = dd_now
+                    eq_cv.append(
+                        {
+                            "idx": len(c_trades),
+                            "time_str": res["closed_at_str"][:10],
+                            "symbol": res["symbol"],
+                            "side": res["side"],
+                            "pnl": res["realized_pnl"],
+                            "equity": round(mtm_eq, 2),
+                            "drawdown_pct": round(dd_now, 2),
+                        }
                     )
-                elif stype == "omega_self_learning":
-                    sig = evaluate_omega_quant(
-                        symbol=s,
-                        ltf_candles=c_ltf,
-                        htf_1h_candles=c_1h,
-                        htf_4h_candles=c_4h,
-                        btc_ltf_candles=btc_ltf,
-                        live_price=live_p,
-                        equity=mtm_now,
-                        peak_equity=peak_eq,
-                        active_positions=open_positions,
-                        open_pos_candles={},
-                        xray=xr,
+
+            o_pos = still_open
+            s_bot["positions"] = o_pos
+
+            day_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            mtm_now = w_bal + sum(float(p["margin"]) for p in o_pos)
+            if day_str != c_day:
+                c_day = day_str
+                d_start_eq = mtm_now
+                d_tripped = False
+            if d_start_eq > 0 and ((mtm_now - d_start_eq) / d_start_eq) * 100.0 <= -dll_pct:
+                d_tripped = True
+
+            if d_tripped or mtm_now < 10.0 or len(o_pos) >= max_pos:
+                continue
+            if eval_stride > 1 and (bar_idx % eval_stride != 0):
+                continue
+
+            open_syms = {p["symbol"] for p in o_pos}
+            candidates: List[Tuple[str, float, Dict[str, Any]]] = []
+
+            btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 90) if ("BTCUSDT" in fut_map and needs_btc) else None
+            btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 75) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
+
+            if stype == "directional_rs_rotator":
+                cmap = {}
+                pmap = {}
+                for s in active_syms:
+                    if s == "BTCUSDT" or s in open_syms or c_downs.get(s, 0) > ts:
+                        continue
+                    b = fut_by_ts[s].get(ts)
+                    if b is None:
+                        continue
+                    w = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 80)
+                    if len(w) >= 40:
+                        cmap[s] = w
+                        pmap[s] = float(b.close)
+                if cmap:
+                    candidates = evaluate_leader_laggard_batch(
+                        btc_15m_candles=btc_ltf,
+                        btc_1h_candles=btc_1h,
+                        candles_15m_map=cmap,
+                        prices_map=pmap,
                         min_rr=float(cfg.get("min_rr", 2.2)),
                         rt_fee_rate=rt_fee_rate,
+                        top_k=max(1, max_pos - len(o_pos)),
                     )
-                else:
-                    # Standard Arena engines (RSI, S/R, SMC, Pair Catch-Up, Ensemble, MTF, Squeeze, Turtle, VPVR, etc.)
-                    sig = arena_service._evaluate_signal(
-                        bot_id,
-                        shadow_bot,
-                        s,
-                        c_ltf,
-                        live_p,
-                        btc_candles=btc_ltf,
-                        htf_candles=c_1h,
-                        xray=xr,
-                        funding_info=None,
-                        htf_4h_candles=c_4h,
-                        btc_1h_candles=btc_1h,
-                    )
-                if sig:
-                    candidates.append((s, live_p, sig))
+            else:
+                for s in active_syms:
+                    if s in open_syms or c_downs.get(s, 0) > ts:
+                        continue
+                    bar = fut_by_ts[s].get(ts)
+                    if bar is None:
+                        continue
+                    live_p = float(bar.close)
+                    c_ltf = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 90)
+                    if len(c_ltf) < 65:
+                        continue
+                    c_1h = _adv_slice(htf_1h_map[s], h1_times[s], h1_ptr, s, ts, 75) if (needs_htf_1h and s in htf_1h_map) else None
+                    c_4h = _adv_slice(htf_4h_map[s], h4_times[s], h4_ptr, s, ts, 65) if (needs_htf_4h and s in htf_4h_map) else None
+                    xr = _proxy_xray_from_window(c_ltf) if needs_proxy_xray else None
 
-        if len(candidates) > 1:
-            candidates.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+                    sig = None
+                    if stype == "spot_led_basis_flow":
+                        c_sp = _adv_slice(spot_map[s], spot_times[s], spot_ptr, s, ts, 90) if s in spot_map else []
+                        if len(c_sp) >= 40:
+                            sig = evaluate_spot_led_alpha(
+                                symbol=s,
+                                fut_candles=c_ltf,
+                                spot_candles=c_sp,
+                                htf_1h_candles=c_1h,
+                                live_price=live_p,
+                                min_rr=float(cfg.get("min_rr", 2.1)),
+                                rt_fee_rate=rt_fee_rate,
+                            )
+                    elif stype == "apex_regime_runner":
+                        sig = evaluate_apex_regime_rider(
+                            symbol=s,
+                            candles_15m=c_ltf,
+                            htf_1h_candles=c_1h,
+                            live_price=live_p,
+                            min_rr=float(cfg.get("min_rr", 2.5)),
+                            rt_fee_rate=rt_fee_rate,
+                        )
+                    elif stype == "omega_self_learning":
+                        sig = evaluate_omega_quant(
+                            symbol=s,
+                            ltf_candles=c_ltf,
+                            htf_1h_candles=c_1h,
+                            htf_4h_candles=c_4h,
+                            btc_ltf_candles=btc_ltf,
+                            live_price=live_p,
+                            equity=mtm_now,
+                            peak_equity=pk_eq,
+                            active_positions=o_pos,
+                            open_pos_candles={},
+                            xray=xr,
+                            min_rr=float(cfg.get("min_rr", 2.2)),
+                            rt_fee_rate=rt_fee_rate,
+                        )
+                    else:
+                        sig = arena_service._evaluate_signal(
+                            bot_id,
+                            s_bot,
+                            s,
+                            c_ltf,
+                            live_p,
+                            btc_candles=btc_ltf,
+                            htf_candles=c_1h,
+                            xray=xr,
+                            funding_info=None,
+                            htf_4h_candles=c_4h,
+                            btc_1h_candles=btc_1h,
+                        )
+                    if sig:
+                        candidates.append((s, live_p, sig))
 
-        for s, live_p, sig in candidates:
-            if len(open_positions) >= max_pos:
-                break
-            if s in open_syms:
-                continue
-            if stype == "ensemble_committee":
-                same_dir = sum(1 for p in open_positions if p["side"] == sig["direction"])
-                if same_dir >= 2:
+            if len(candidates) > 1:
+                candidates.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+
+            for s, live_p, sig in candidates:
+                if len(o_pos) >= max_pos:
+                    break
+                if s in open_syms:
+                    continue
+                if stype == "ensemble_committee":
+                    same_dir = sum(1 for p in o_pos if p["side"] == sig["direction"])
+                    if same_dir >= 2:
+                        continue
+
+                eff_risk, step_label = arena_service._compute_effective_risk_pct(s_bot)
+                if sig.get("omega_risk_pct_override"):
+                    eff_risk = float(sig["omega_risk_pct_override"])
+                elif sig.get("risk_tier_multiplier"):
+                    eff_risk = round(min(5.0, eff_risk * float(sig["risk_tier_multiplier"])), 2)
+                if sig.get("custom_step_label"):
+                    step_label = str(sig["custom_step_label"])
+
+                net_sl_dist = float(sig.get("net_sl_dist", 0.0) or 0.0)
+                if net_sl_dist <= 0:
                     continue
 
-            eff_risk, step_label = arena_service._compute_effective_risk_pct(shadow_bot)
-            if sig.get("omega_risk_pct_override"):
-                eff_risk = float(sig["omega_risk_pct_override"])
-            elif sig.get("risk_tier_multiplier"):
-                eff_risk = round(min(5.0, eff_risk * float(sig["risk_tier_multiplier"])), 2)
-            if sig.get("custom_step_label"):
-                step_label = str(sig["custom_step_label"])
+                is_long = sig["direction"] == "LONG"
+                sig_entry = float(sig["entry_price"])
+                is_limit = order_type == "LIMIT" and (
+                    (is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005)
+                )
+                exec_p = _round_price(sig_entry) if is_limit else _round_price(live_p * (1.00015 if is_long else 0.99985))
+                risk_usd = mtm_now * (eff_risk / 100.0)
+                qty = risk_usd / net_sl_dist
+                max_notional = min(mtm_now * leverage * 0.65, w_bal * leverage * 0.88)
+                if qty * exec_p > max_notional:
+                    qty = max_notional / exec_p
+                qty = _round_qty(qty, exec_p)
+                notional = qty * exec_p
+                if qty <= 0 or notional < 5.0:
+                    continue
+                req_margin = round(notional / leverage, 2)
+                if req_margin > w_bal:
+                    continue
 
-            net_sl_dist = float(sig.get("net_sl_dist", 0.0) or 0.0)
-            if net_sl_dist <= 0:
-                continue
+                w_bal = round(w_bal - req_margin, 2)
+                o_pos.append(
+                    {
+                        "id": f"bt_{bot_id}_{len(c_trades)}_{len(o_pos)}_{ts}",
+                        "symbol": s,
+                        "side": sig["direction"],
+                        "timeframe": tf,
+                        "status": "NEW" if is_limit else "FILLED",
+                        "entry_price": exec_p,
+                        "stop_loss": float(sig["stop_loss"]),
+                        "take_profit": float(sig["take_profit"]),
+                        "init_sl_dist": float(sig["sl_dist"]),
+                        "qty": qty,
+                        "orig_qty": qty,
+                        "margin": req_margin,
+                        "orig_margin": req_margin,
+                        "leverage": leverage,
+                        "step_label": step_label,
+                        "be_moved": False,
+                        "partial_tp_done": False,
+                        "partial_tp2_done": False,
+                        "partial_realized_pnl": 0.0,
+                        "partial_fee": 0.0,
+                        "trailing_enabled": bool(sig.get("trailing_enabled", False)),
+                        "trailing_active": False,
+                        "three_stage_exit": bool(sig.get("three_stage_exit", False)),
+                        "time_stop_seconds": int(sig.get("time_stop_seconds", 0) or 0),
+                        "reason": str(sig.get("reason", "")),
+                        "opened_at": ts,
+                    }
+                )
+                open_syms.add(s)
+                c_downs[s] = ts + cooldown_sec
 
-            is_long = sig["direction"] == "LONG"
-            sig_entry = float(sig["entry_price"])
-            is_limit = order_type == "LIMIT" and (
-                (is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005)
-            )
-            exec_p = _round_price(sig_entry) if is_limit else _round_price(live_p * (1.00015 if is_long else 0.99985))
-            risk_usd = mtm_now * (eff_risk / 100.0)
-            qty = risk_usd / net_sl_dist
-            max_notional = min(mtm_now * leverage * 0.65, wallet * leverage * 0.88)
-            if qty * exec_p > max_notional:
-                qty = max_notional / exec_p
-            qty = _round_qty(qty, exec_p)
-            notional = qty * exec_p
-            if qty <= 0 or notional < 5.0:
+        # Close remaining open positions at final bar close (MTM)
+        last_ts = timeline[-1]
+        for pos in o_pos:
+            if pos["status"] == "NEW":
+                w_bal = round(w_bal + float(pos["margin"]), 2)
                 continue
-            req_margin = round(notional / leverage, 2)
-            if req_margin > wallet:
-                continue
-
-            wallet = round(wallet - req_margin, 2)
-            open_positions.append(
+            bar = fut_by_ts.get(pos["symbol"], {}).get(last_ts) or fut_map[pos["symbol"]][-1]
+            is_long = pos["side"] == "LONG"
+            cl = float(bar.close)
+            entry = float(pos["entry_price"])
+            qty = float(pos["qty"])
+            gross = (cl - entry) * qty if is_long else (entry - cl) * qty
+            fee_rem = (entry * qty * 0.0005) + (cl * qty * 0.0005)
+            net_rem = gross - fee_rem
+            total_net = round(net_rem + float(pos.get("partial_realized_pnl", 0.0)), 2)
+            total_fee = round(fee_rem + float(pos.get("partial_fee", 0.0)), 2)
+            w_bal = round(max(0.0, w_bal + float(pos["margin"]) + net_rem), 2)
+            orig_margin = max(0.01, float(pos.get("orig_margin", pos["margin"])))
+            c_trades.append(
                 {
-                    "id": f"bt_{bot_id}_{len(closed_trades)}_{len(open_positions)}_{ts}",
-                    "symbol": s,
-                    "side": sig["direction"],
-                    "timeframe": tf,
-                    "status": "NEW" if is_limit else "FILLED",
-                    "entry_price": exec_p,
-                    "stop_loss": float(sig["stop_loss"]),
-                    "take_profit": float(sig["take_profit"]),
-                    "init_sl_dist": float(sig["sl_dist"]),
-                    "qty": qty,
-                    "orig_qty": qty,
-                    "margin": req_margin,
-                    "orig_margin": req_margin,
-                    "leverage": leverage,
-                    "step_label": step_label,
-                    "be_moved": False,
-                    "partial_tp_done": False,
-                    "partial_tp2_done": False,
-                    "partial_realized_pnl": 0.0,
-                    "partial_fee": 0.0,
-                    "trailing_enabled": bool(sig.get("trailing_enabled", False)),
-                    "trailing_active": False,
-                    "three_stage_exit": bool(sig.get("three_stage_exit", False)),
-                    "time_stop_seconds": int(sig.get("time_stop_seconds", 0) or 0),
-                    "reason": str(sig.get("reason", "")),
-                    "opened_at": ts,
+                    "id": pos["id"],
+                    "symbol": pos["symbol"],
+                    "side": pos["side"],
+                    "timeframe": pos["timeframe"],
+                    "entry_price": entry,
+                    "exit_price": _round_price(cl),
+                    "stop_loss": float(pos["stop_loss"]),
+                    "take_profit": float(pos["take_profit"]),
+                    "qty": float(pos.get("orig_qty", qty)),
+                    "margin": orig_margin,
+                    "leverage": int(pos["leverage"]),
+                    "realized_pnl": total_net,
+                    "gross_pnl": round(total_net + total_fee, 2),
+                    "fee": total_fee,
+                    "roe_pct": round((total_net / orig_margin) * 100.0, 2),
+                    "close_reason": "End of Backtest MTM",
+                    "reason": pos.get("reason", ""),
+                    "step_label": pos.get("step_label", ""),
+                    "partial_tp_done": bool(pos.get("partial_tp_done", False)),
+                    "opened_at": int(pos["opened_at"]),
+                    "closed_at": last_ts,
+                    "opened_at_str": datetime.fromtimestamp(int(pos["opened_at"]), tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                    "closed_at_str": datetime.fromtimestamp(last_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
                 }
             )
-            open_syms.add(s)
-            cooldowns[s] = ts + cooldown_sec
+        return w_bal, m_dd, c_trades, eq_cv
 
-    # Close any remaining open positions at final bar close (mark-to-market end of test)
-    last_ts = timeline[-1]
-    for pos in open_positions:
-        if pos["status"] == "NEW":
-            wallet = round(wallet + float(pos["margin"]), 2)
-            continue
-        bar = fut_by_ts.get(pos["symbol"], {}).get(last_ts) or fut_map[pos["symbol"]][-1]
-        is_long = pos["side"] == "LONG"
-        cl = float(bar.close)
-        entry = float(pos["entry_price"])
-        qty = float(pos["qty"])
-        gross = (cl - entry) * qty if is_long else (entry - cl) * qty
-        fee_rem = (entry * qty * 0.0005) + (cl * qty * 0.0005)
-        net_rem = gross - fee_rem
-        total_net = round(net_rem + float(pos.get("partial_realized_pnl", 0.0)), 2)
-        total_fee = round(fee_rem + float(pos.get("partial_fee", 0.0)), 2)
-        wallet = round(max(0.0, wallet + float(pos["margin"]) + net_rem), 2)
-        orig_margin = max(0.01, float(pos.get("orig_margin", pos["margin"])))
-        closed_trades.append(
-            {
-                "id": pos["id"],
-                "symbol": pos["symbol"],
-                "side": pos["side"],
-                "timeframe": pos["timeframe"],
-                "entry_price": entry,
-                "exit_price": _round_price(cl),
-                "stop_loss": float(pos["stop_loss"]),
-                "take_profit": float(pos["take_profit"]),
-                "qty": float(pos.get("orig_qty", qty)),
-                "margin": orig_margin,
-                "leverage": int(pos["leverage"]),
-                "realized_pnl": total_net,
-                "gross_pnl": round(total_net + total_fee, 2),
-                "fee": total_fee,
-                "roe_pct": round((total_net / orig_margin) * 100.0, 2),
-                "close_reason": "End of Backtest MTM",
-                "reason": pos.get("reason", ""),
-                "step_label": pos.get("step_label", ""),
-                "partial_tp_done": bool(pos.get("partial_tp_done", False)),
-                "opened_at": int(pos["opened_at"]),
-                "closed_at": last_ts,
-                "opened_at_str": datetime.fromtimestamp(int(pos["opened_at"]), tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
-                "closed_at_str": datetime.fromtimestamp(last_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
-            }
-        )
+    wallet, max_dd_pct, closed_trades, equity_curve = await asyncio.to_thread(_run_simulation_sync)
 
     # Aggregate Analytics
     wins = [t for t in closed_trades if t["realized_pnl"] > 0]

@@ -1359,7 +1359,22 @@ export async function runArenaBotBacktest(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ days, initial_balance: initialBalance, symbol })
   })
-  return resp.json()
+  const text = await resp.text()
+  try {
+    const parsed = JSON.parse(text)
+    if (!resp.ok) {
+      return { success: false, message: parsed?.detail || parsed?.message || `HTTP ${resp.status}` }
+    }
+    return parsed
+  } catch {
+    return {
+      success: false,
+      message:
+        resp.status === 504
+          ? 'Waktu komputasi backtest habis (504 Timeout). Coba pilih 1 koin atau periode lebih pendek.'
+          : `Server mengembalikan respons non-JSON (HTTP ${resp.status}).`
+    }
+  }
 }
 
 export interface ArenaTradeCandle {
