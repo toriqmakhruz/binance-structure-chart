@@ -27,6 +27,7 @@ from .alpha_suite_engines import (
 )
 from .macro_regime_compass import evaluate_macro_gate
 from .omega_quant_engine import evaluate_omega_quant
+from .titan_sovereign_engine import evaluate_titan_sovereign
 
 MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
 MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
@@ -406,6 +407,7 @@ async def run_arena_bot_backtest(
         "omega_self_learning",
         "directional_rs_rotator",
         "market_neutral_basket",
+        "titan_sovereign_dual",
     )
     needs_htf_1h = stype in (
         "mtf_pullback_sniper",
@@ -425,8 +427,9 @@ async def run_arena_bot_backtest(
         "directional_rs_rotator",
         "apex_regime_runner",
         "pair_btc_catchup",
+        "titan_sovereign_dual",
     )
-    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES
+    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype == "titan_sovereign_dual"
     needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
@@ -716,6 +719,17 @@ async def run_arena_bot_backtest(
                             live_price=live_p,
                             min_rr=float(cfg.get("min_rr", 2.5)),
                             rt_fee_rate=rt_fee_rate,
+                        )
+                    elif stype == "titan_sovereign_dual":
+                        sig = evaluate_titan_sovereign(
+                            symbol=s,
+                            candles_15m=c_ltf,
+                            htf_1h_candles=c_1h,
+                            btc_15m_candles=btc_ltf,
+                            btc_4h_candles=btc_4h,
+                            live_price=live_p,
+                            min_rr=float(cfg.get("min_rr", 3.2)),
+                            rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
                         )
                     elif stype == "omega_self_learning":
                         sig = evaluate_omega_quant(
