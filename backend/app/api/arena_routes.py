@@ -33,7 +33,7 @@ class ArenaBotResetRequest(BaseModel):
 
 
 class ArenaBotBacktestRequest(BaseModel):
-    days: int = Field(90, ge=7, le=180)
+    days: int = Field(90, ge=7, le=365)
     initial_balance: float = Field(500.0, ge=10.0, le=1000000.0)
     symbol: Optional[str] = Field("ALL")
 

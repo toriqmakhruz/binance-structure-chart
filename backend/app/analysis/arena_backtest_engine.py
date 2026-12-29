@@ -1,9 +1,9 @@
 """
-Historical Walk-Forward Backtest Engine for Multi-Bot Arena (30 / 90 / 180 Days).
+Historical Walk-Forward Backtest Engine for Multi-Bot Arena (30 / 90 / 180 / 365 Days).
 
 Design principles:
   - Uses the EXACT strategy evaluation logic of each Arena bot (zero lookahead: strictly closed bars).
-  - Paginates Binance Futures (and Spot when needed) historical klines with 30-min in-memory cache.
+  - Paginates Binance Futures (and Spot when needed) historical klines with persistent disk + memory cache.
   - Simulates realistic execution: Taker/Maker fees, slippage, Auto-BE (+0.16%/+0.18% buffer),
     Partial TP 50% (and 3-stage partial/trailing for runner bots), Time-Stop, Cooldown,
     Max Concurrent Positions, Same-Direction Cap (ensemble_committee), & Daily Loss Limit.
@@ -14,8 +14,10 @@ Design principles:
 import asyncio
 import bisect
 import math
+import pickle
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..models.schemas import Candle
@@ -25,7 +27,7 @@ from .alpha_suite_engines import (
     evaluate_leader_laggard_batch,
     evaluate_spot_led_alpha,
 )
-from .macro_regime_compass import evaluate_macro_gate
+from .macro_regime_compass import classify_macro_regime, evaluate_macro_gate
 from .omega_quant_engine import evaluate_omega_quant
 from .titan_sovereign_engine import evaluate_titan_sovereign
 
@@ -41,10 +43,11 @@ INTERVAL_SECONDS: Dict[str, int] = {
     "4h": 14400,
 }
 
-# In-memory historical klines cache: (symbol, interval, market) -> (fetched_ts, candles)
+# In-memory + persistent disk historical klines cache: (symbol, interval, market) -> (fetched_ts, candles)
 _HIST_CACHE: Dict[Tuple[str, str, str], Tuple[float, List[Candle]]] = {}
-_HIST_CACHE_TTL = 1800.0  # 30 minutes
-_MAX_BARS_CAP = 18500  # ~192 days on 15m, ~64 days on 5m, ~38 days on 3m
+_HIST_CACHE_TTL = 1800.0  # 30 minutes fresh window before incremental top-up
+_MAX_BARS_CAP = 36500  # ~380 days on 15m, ~126 days on 5m, ~76 days on 3m
+_DISK_CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "hist_cache"
 
 
 def _round_price(price: float) -> float:
@@ -69,6 +72,36 @@ def _round_qty(qty: float, price: float) -> float:
     return round(qty, 0)
 
 
+def _disk_cache_path(sym: str, tf: str, mkt: str) -> Path:
+    return _DISK_CACHE_DIR / f"{sym}_{tf}_{mkt}.pkl"
+
+
+def _load_disk_cache(sym: str, tf: str, mkt: str) -> Optional[Tuple[float, List[Candle]]]:
+    p = _disk_cache_path(sym, tf, mkt)
+    if not p.exists():
+        return None
+    try:
+        with p.open("rb") as f:
+            data = pickle.load(f)
+        if isinstance(data, tuple) and len(data) == 2 and isinstance(data[1], list) and data[1]:
+            return float(data[0]), data[1]
+    except Exception:
+        return None
+    return None
+
+
+def _save_disk_cache(sym: str, tf: str, mkt: str, fetched_ts: float, candles: List[Candle]) -> None:
+    try:
+        _DISK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        p = _disk_cache_path(sym, tf, mkt)
+        tmp = p.with_suffix(".pkl.tmp")
+        with tmp.open("wb") as f:
+            pickle.dump((fetched_ts, candles), f, protocol=pickle.HIGHEST_PROTOCOL)
+        tmp.replace(p)
+    except Exception:
+        pass
+
+
 async def fetch_historical_candles(
     symbol: str,
     interval: str,
@@ -76,7 +109,9 @@ async def fetch_historical_candles(
     market: str = "futures",
     warmup_bars: int = 100,
 ) -> List[Candle]:
-    """Paginate backwards from now to collect `days` days + `warmup_bars` of closed historical candles."""
+    """Paginate backwards from now to collect `days` days + `warmup_bars` of closed historical candles.
+    Uses in-memory + persistent disk cache with incremental top-up and backward backfill.
+    """
     sym = symbol.upper().strip()
     tf = interval.strip()
     mkt = market.lower().strip()
@@ -86,44 +121,80 @@ async def fetch_historical_candles(
     cache_key = (sym, tf, mkt)
     now = time.time()
     cached = _HIST_CACHE.get(cache_key)
+    if cached is None:
+        disk_cached = _load_disk_cache(sym, tf, mkt)
+        if disk_cached is not None:
+            _HIST_CACHE[cache_key] = disk_cached
+            cached = disk_cached
+
     if cached and (now - cached[0]) < _HIST_CACHE_TTL and len(cached[1]) >= min(target_bars - 20, 120):
         return cached[1][-target_bars:]
 
     collected: Dict[int, Candle] = {}
-    end_time_ms: Optional[int] = None
-    max_requests = min(20, max(2, math.ceil(target_bars / 990) + 1))
+    existing_oldest_sec: Optional[int] = None
+    existing_newest_sec: Optional[int] = None
+    if cached and cached[1]:
+        for c in cached[1]:
+            collected[int(c.time)] = c
+        existing_oldest_sec = int(cached[1][0].time)
+        existing_newest_sec = int(cached[1][-1].time)
 
-    for _ in range(max_requests):
-        raw, _ = await binance_service._fetch_raw_batch(
-            symbol=sym,
-            interval=tf,
-            limit=1000,
-            market=mkt,
-            end_time=end_time_ms,
-        )
-        if not raw:
-            break
-        batch = binance_service.validate_and_clean_candles(raw, interval=tf)
-        if not batch:
-            break
-        oldest_ms = int(batch[0].time) * 1000
-        for c in batch:
-            if c.is_closed:
-                collected[int(c.time)] = c
-        if len(collected) >= target_bars or len(raw) < 950:
-            break
-        end_time_ms = oldest_ms - 1
-        await asyncio.sleep(0.01)
+    # 1. Incremental top-up for any bars newer than existing cache
+    if existing_newest_sec is not None and (now - cached[0]) >= _HIST_CACHE_TTL:
+        end_time_ms: Optional[int] = None
+        for _ in range(12):
+            raw, _ = await binance_service._fetch_raw_batch(
+                symbol=sym, interval=tf, limit=1000, market=mkt, end_time=end_time_ms
+            )
+            if not raw:
+                break
+            batch = binance_service.validate_and_clean_candles(raw, interval=tf)
+            if not batch:
+                break
+            for c in batch:
+                if c.is_closed:
+                    collected[int(c.time)] = c
+            oldest_sec = int(batch[0].time)
+            if oldest_sec <= existing_newest_sec or len(raw) < 950:
+                break
+            end_time_ms = oldest_sec * 1000 - 1
+            await asyncio.sleep(0.01)
+
+    # 2. Backfill backwards if we still need older bars (or no cache existed yet)
+    if len(collected) < target_bars:
+        end_time_ms = (existing_oldest_sec * 1000 - 1) if existing_oldest_sec is not None else None
+        remaining_needed = max(0, target_bars - len(collected))
+        max_requests = min(40, max(2, math.ceil(remaining_needed / 990) + 2))
+        for _ in range(max_requests):
+            raw, _ = await binance_service._fetch_raw_batch(
+                symbol=sym,
+                interval=tf,
+                limit=1000,
+                market=mkt,
+                end_time=end_time_ms,
+            )
+            if not raw:
+                break
+            batch = binance_service.validate_and_clean_candles(raw, interval=tf)
+            if not batch:
+                break
+            oldest_ms = int(batch[0].time) * 1000
+            for c in batch:
+                if c.is_closed:
+                    collected[int(c.time)] = c
+            if len(collected) >= target_bars or len(raw) < 950:
+                break
+            end_time_ms = oldest_ms - 1
+            await asyncio.sleep(0.01)
 
     ordered = [collected[t] for t in sorted(collected.keys())]
-    if len(ordered) > target_bars:
-        ordered = ordered[-target_bars:]
+    if len(ordered) > _MAX_BARS_CAP:
+        ordered = ordered[-_MAX_BARS_CAP:]
 
     if ordered:
-        prev = _HIST_CACHE.get(cache_key)
-        if not prev or len(ordered) >= len(prev[1]) or (now - prev[0]) >= _HIST_CACHE_TTL:
-            _HIST_CACHE[cache_key] = (now, ordered)
-    return ordered
+        _HIST_CACHE[cache_key] = (now, ordered)
+        _save_disk_cache(sym, tf, mkt, now, ordered)
+    return ordered[-target_bars:] if len(ordered) > target_bars else ordered
 
 
 async def fetch_trade_window_candles(
@@ -379,7 +450,7 @@ async def run_arena_bot_backtest(
     initial_balance: float = 500.0,
     symbol: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Run a realistic historical walk-forward backtest for any Arena bot over 30/90/180 days."""
+    """Run a realistic historical walk-forward backtest for any Arena bot over 30/90/180/365 days."""
     bot = arena_service.bots.get(bot_id)
     if not bot:
         return {"success": False, "message": f"Bot '{bot_id}' tidak ditemukan."}
@@ -391,7 +462,7 @@ async def run_arena_bot_backtest(
     if tf not in INTERVAL_SECONDS:
         tf = "15m"
     bar_sec = INTERVAL_SECONDS[tf]
-    days_clean = max(7, min(180, int(days)))
+    days_clean = max(7, min(365, int(days)))
 
     # Select symbols to backtest (cap to 5 symbols for fast, responsive execution on VPS)
     raw_wl = [str(s).upper().strip() for s in (cfg.get("watchlist") or ["BTCUSDT", "ETHUSDT", "SOLUSDT"]) if s]
@@ -567,6 +638,7 @@ async def run_arena_bot_backtest(
         spot_ptr = {s: 0 for s in spot_map}
         h1_ptr = {s: 0 for s in htf_1h_map}
         h4_ptr = {s: 0 for s in htf_4h_map}
+        macro_4h_cache: Dict[int, Dict[str, Any]] = {}
 
         def _adv_slice(candles_list: List[Candle], times_list: List[int], ptr_map: Dict[str, int], key: str, cur_ts: int, max_len: int) -> List[Candle]:
             idx = ptr_map[key]
@@ -659,6 +731,16 @@ async def run_arena_bot_backtest(
             btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in fut_map and needs_btc) else None
             btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
             btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
+
+            # Fast zero-parity-loss pre-skip: if BTC 4h macro compass is MACRO_CHOP, strict-macro bots never enter
+            if btc_4h and (stype in MACRO_STRICT_STYPES or stype == "titan_sovereign_dual"):
+                m_key = int(btc_4h[-1].time)
+                m_info = macro_4h_cache.get(m_key)
+                if m_info is None:
+                    m_info = classify_macro_regime(btc_4h)
+                    macro_4h_cache[m_key] = m_info
+                if m_info.get("regime") == "MACRO_CHOP":
+                    continue
 
             if stype == "directional_rs_rotator":
                 cmap = {}

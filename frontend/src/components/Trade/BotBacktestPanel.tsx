@@ -101,7 +101,7 @@ export const BotBacktestPanel: React.FC<BotBacktestPanelProps> = ({
             <span>Historical Walk-Forward Backtest — {bot.name}</span>
           </div>
           <p className="text-[11px] text-slate-400 mt-1">
-            Uji strategi persis milik <strong>{bot.badge}</strong> (TF {bot.config.timeframe}, fee, slippage, Auto-BE &amp; Partial TP) pada data historis Binance 1–6 bulan. Tidak mengubah saldo atau posisi live Arena.
+            Uji strategi persis milik <strong>{bot.badge}</strong> (TF {bot.config.timeframe}, fee, slippage, Auto-BE &amp; Partial TP) pada data historis Binance 1–12 bulan (hingga 1 Tahun penuh). Tidak mengubah saldo atau posisi live Arena.
           </p>
         </div>
 
@@ -112,7 +112,8 @@ export const BotBacktestPanel: React.FC<BotBacktestPanelProps> = ({
               {[
                 { d: 30, lbl: '30 Hari' },
                 { d: 90, lbl: '3 Bulan' },
-                { d: 180, lbl: '6 Bulan' }
+                { d: 180, lbl: '6 Bulan' },
+                { d: 365, lbl: '1 Tahun' }
               ].map((opt) => (
                 <button
                   key={opt.d}
@@ -179,7 +180,11 @@ export const BotBacktestPanel: React.FC<BotBacktestPanelProps> = ({
         <div className="bg-[#12161f] border border-[#253044] rounded-xl p-8 text-center text-xs font-mono text-amber-300 space-y-2">
           <RefreshCw className="w-6 h-6 animate-spin mx-auto" />
           <div>Menarik candle historis Binance ({days} hari) &amp; mensimulasikan {bot.name} bar-per-bar...</div>
-          <div className="text-[11px] text-slate-500">Proses pertama kali butuh sekitar 5–15 detik (setelah itu tersimpan di cache).</div>
+          <div className="text-[11px] text-slate-500">
+            {days >= 365
+              ? 'Uji 1 Tahun penuh (35.000+ candle per koin) pertama kali butuh ~1–3 menit; setelah tersimpan di disk cache jauh lebih cepat.'
+              : 'Proses pertama kali butuh sekitar 10–60 detik (setelah itu tersimpan di disk cache VPS).'}
+          </div>
         </div>
       )}
 
