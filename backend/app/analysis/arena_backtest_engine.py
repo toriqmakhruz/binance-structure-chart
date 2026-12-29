@@ -30,6 +30,7 @@ from .alpha_suite_engines import (
 from .macro_regime_compass import classify_macro_regime, evaluate_macro_gate
 from .omega_quant_engine import evaluate_omega_quant
 from .titan_sovereign_engine import evaluate_titan_sovereign
+from .aegis_sovereign_engine import evaluate_aegis_sovereign
 
 MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
 MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
@@ -354,12 +355,13 @@ def _simulate_position_on_bar(
             "closed_at_str": datetime.fromtimestamp(bar_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M"),
         }
 
-    # 1. Pending LIMIT fill or expiry (45m TTL / ran past TP — 1:1 with live monitor_positions)
+    # 1. Pending LIMIT fill or expiry (default 45m TTL; configurable per-bot e.g. 2h for 1H Sniper)
     if pos["status"] == "NEW":
+        ttl_s = int(pos.get("limit_ttl_seconds", 2700) or 2700)
         if (is_long and lo <= entry) or (not is_long and hi >= entry):
             pos["status"] = "FILLED"
             pos["opened_at"] = bar_ts
-        elif (bar_ts - int(pos["opened_at"])) >= 2700 or (is_long and hi >= tp) or (not is_long and lo <= tp):
+        elif (bar_ts - int(pos["opened_at"])) >= ttl_s or (is_long and hi >= tp) or (not is_long and lo <= tp):
             return {"_cancelled": True, "margin": float(pos["margin"])}
         else:
             return None
@@ -388,7 +390,7 @@ def _simulate_position_on_bar(
     if init_risk > 0:
         partial_r = float(cfg.get("partial_tp_r", 1.2) or 1.2)
         if cfg.get("partial_tp_enabled", False) and not pos.get("partial_tp_done") and prog_best >= init_risk * partial_r:
-            frac = 0.50
+            frac = float(pos.get("partial_tp_frac", 0.50) or 0.50)
             part_qty = _round_qty(float(pos["qty"]) * frac, best_p)
             rem_qty = _round_qty(float(pos["qty"]) - part_qty, best_p)
             if part_qty > 0 and rem_qty > 0:
@@ -404,9 +406,13 @@ def _simulate_position_on_bar(
                 pos["partial_realized_pnl"] = round(float(pos.get("partial_realized_pnl", 0.0)) + net_p, 2)
                 pos["partial_fee"] = round(float(pos.get("partial_fee", 0.0)) + fee_p, 2)
                 pos["_released_cash_delta"] = round(float(pos.get("_released_cash_delta", 0.0)) + released_margin + net_p, 2)
-                # Move SL to BE+
-                be_buf = 1.0018 if pos.get("three_stage_exit") else 1.0016
-                new_be = _round_price(entry * be_buf) if is_long else _round_price(entry / be_buf)
+                # Move SL to Breathing-Lock override OR classic BE+
+                post_sl_r = pos.get("post_partial_sl_r")
+                if post_sl_r is not None:
+                    new_be = _round_price(entry + init_risk * float(post_sl_r)) if is_long else _round_price(entry - init_risk * float(post_sl_r))
+                else:
+                    be_buf = 1.0018 if pos.get("three_stage_exit") else 1.0016
+                    new_be = _round_price(entry * be_buf) if is_long else _round_price(entry / be_buf)
                 if (is_long and new_be > pos["stop_loss"]) or (not is_long and new_be < pos["stop_loss"]):
                     pos["stop_loss"] = new_be
                     pos["be_moved"] = True
@@ -428,8 +434,10 @@ def _simulate_position_on_bar(
                 pos["be_moved"] = True
 
         # Trailing Stop for Runner bots (1:1 improvement threshold 0.15% with live monitor_positions)
-        if pos.get("trailing_enabled") and prog_close >= init_risk * 1.6:
-            trail_mult = 1.0 if pos.get("three_stage_exit") else 1.25
+        t_start_r = float(pos.get("trail_start_r", 1.6) or 1.6)
+        if pos.get("trailing_enabled") and prog_close >= init_risk * t_start_r:
+            default_mult = 1.0 if pos.get("three_stage_exit") else 1.25
+            trail_mult = float(pos.get("trail_mult", default_mult) or default_mult)
             new_trail = _round_price(cl - init_risk * trail_mult) if is_long else _round_price(cl + init_risk * trail_mult)
             improved = (
                 (is_long and new_trail > float(pos["stop_loss"]) * 1.0015)
@@ -479,6 +487,7 @@ async def run_arena_bot_backtest(
         "directional_rs_rotator",
         "market_neutral_basket",
         "titan_sovereign_dual",
+        "aegis_breathing_1h",
     )
     needs_htf_1h = stype in (
         "mtf_pullback_sniper",
@@ -499,8 +508,9 @@ async def run_arena_bot_backtest(
         "apex_regime_runner",
         "pair_btc_catchup",
         "titan_sovereign_dual",
+        "aegis_breathing_1h",
     )
-    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype == "titan_sovereign_dual"
+    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h")
     needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
@@ -639,6 +649,7 @@ async def run_arena_bot_backtest(
         h1_ptr = {s: 0 for s in htf_1h_map}
         h4_ptr = {s: 0 for s in htf_4h_map}
         macro_4h_cache: Dict[int, Dict[str, Any]] = {}
+        last_1h_seen: Dict[str, int] = {}
 
         def _adv_slice(candles_list: List[Candle], times_list: List[int], ptr_map: Dict[str, int], key: str, cur_ts: int, max_len: int) -> List[Candle]:
             idx = ptr_map[key]
@@ -728,18 +739,26 @@ async def run_arena_bot_backtest(
             open_syms = {p["symbol"] for p in o_pos}
             candidates: List[Tuple[str, float, Dict[str, Any]]] = []
 
+            # Strictly closed HTF cutoffs (Binance `c.time` is candle OPEN time!):
+            # At wall-clock close of LTF bar (`ts + bar_sec`), a 1h bar opened at `t1` is closed iff `t1 + 3600 <= ts + bar_sec`,
+            # and a 4h bar opened at `t4` is closed iff `t4 + 14400 <= ts + bar_sec` (0.0s lookahead!).
+            h1_cutoff = ts + bar_sec - 3600
+            h4_cutoff = ts + bar_sec - 14400
+
             btc_ltf = _adv_slice(fut_map["BTCUSDT"], fut_times["BTCUSDT"], fut_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in fut_map and needs_btc) else None
-            btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
-            btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", ts, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
+            btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", h1_cutoff, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
+            btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", h4_cutoff, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
 
             # Fast zero-parity-loss pre-skip: if BTC 4h macro compass is MACRO_CHOP, strict-macro bots never enter
-            if btc_4h and (stype in MACRO_STRICT_STYPES or stype == "titan_sovereign_dual"):
+            if btc_4h and (stype in MACRO_STRICT_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h")):
                 m_key = int(btc_4h[-1].time)
                 m_info = macro_4h_cache.get(m_key)
                 if m_info is None:
                     m_info = classify_macro_regime(btc_4h)
                     macro_4h_cache[m_key] = m_info
                 if m_info.get("regime") == "MACRO_CHOP":
+                    continue
+                if stype == "aegis_breathing_1h" and float(m_info.get("adx", 0.0) or 0.0) < 22.0:
                     continue
 
             if stype == "directional_rs_rotator":
@@ -776,8 +795,8 @@ async def run_arena_bot_backtest(
                     c_ltf = _adv_slice(fut_map[s], fut_times[s], fut_ptr, s, ts, 120)
                     if len(c_ltf) < 65:
                         continue
-                    c_1h = _adv_slice(htf_1h_map[s], h1_times[s], h1_ptr, s, ts, 120) if (needs_htf_1h and s in htf_1h_map) else None
-                    c_4h = _adv_slice(htf_4h_map[s], h4_times[s], h4_ptr, s, ts, 120) if (needs_htf_4h and s in htf_4h_map) else None
+                    c_1h = _adv_slice(htf_1h_map[s], h1_times[s], h1_ptr, s, h1_cutoff, 120) if (needs_htf_1h and s in htf_1h_map) else None
+                    c_4h = _adv_slice(htf_4h_map[s], h4_times[s], h4_ptr, s, h4_cutoff, 120) if (needs_htf_4h and s in htf_4h_map) else None
                     xr = _proxy_xray_from_window(c_ltf) if needs_proxy_xray else None
 
                     sig = None
@@ -813,6 +832,20 @@ async def run_arena_bot_backtest(
                             min_rr=float(cfg.get("min_rr", 3.2)),
                             rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
                         )
+                    elif stype == "aegis_breathing_1h":
+                        if c_1h and len(c_1h) >= 55:
+                            h1_t = int(c_1h[-1].time)
+                            if last_1h_seen.get(s) != h1_t:
+                                last_1h_seen[s] = h1_t
+                                sig = evaluate_aegis_sovereign(
+                                    symbol=s,
+                                    htf_1h_candles=c_1h,
+                                    btc_4h_candles=btc_4h,
+                                    btc_1h_candles=btc_1h,
+                                    live_price=live_p,
+                                    min_rr=float(cfg.get("min_rr", 3.5)),
+                                    rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
+                                )
                     elif stype == "omega_self_learning":
                         sig = evaluate_omega_quant(
                             symbol=s,
@@ -854,7 +887,7 @@ async def run_arena_bot_backtest(
                     break
                 if s in open_syms:
                     continue
-                if stype == "ensemble_committee":
+                if stype in ("ensemble_committee", "aegis_breathing_1h"):
                     same_dir = sum(1 for p in o_pos if p["side"] == sig["direction"])
                     if same_dir >= 2:
                         continue
@@ -929,6 +962,11 @@ async def run_arena_bot_backtest(
                         "partial_fee": 0.0,
                         "trailing_enabled": bool(sig.get("trailing_enabled", False)),
                         "trailing_active": False,
+                        "trail_start_r": float(sig.get("trail_start_r", 1.6) or 1.6),
+                        "trail_mult": float(sig.get("trail_mult", 1.0 if sig.get("three_stage_exit") else 1.25)),
+                        "partial_tp_frac": float(sig.get("partial_tp_frac", 0.50) or 0.50),
+                        "post_partial_sl_r": sig.get("post_partial_sl_r"),
+                        "limit_ttl_seconds": int(sig.get("limit_ttl_seconds", 2700) or 2700),
                         "three_stage_exit": bool(sig.get("three_stage_exit", False)),
                         "time_stop_seconds": int(sig.get("time_stop_seconds", 0) or 0),
                         "reason": str(sig.get("reason", "")),
