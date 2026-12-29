@@ -473,12 +473,12 @@ async def run_arena_bot_backtest(
     bar_sec = INTERVAL_SECONDS[tf]
     days_clean = max(7, min(365, int(days)))
 
-    # Select symbols to backtest (cap to 5 symbols for standard bots; 14 symbols for high-breadth Hyper Aegis)
+    # Select symbols to backtest (cap to 5 symbols for standard bots; 7 ultra-liquid coins for Hyper Aegis)
     raw_wl = [str(s).upper().strip() for s in (cfg.get("watchlist") or ["BTCUSDT", "ETHUSDT", "SOLUSDT"]) if s]
     if symbol and symbol.upper() != "ALL":
         symbols = [symbol.upper().strip()]
     else:
-        max_wl = 14 if stype == "hyper_aegis_triple" else 5
+        max_wl = 7 if stype == "hyper_aegis_triple" else 5
         symbols = raw_wl[:max_wl]
 
     needs_btc = stype in (
