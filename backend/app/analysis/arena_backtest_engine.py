@@ -31,6 +31,7 @@ from .macro_regime_compass import classify_macro_regime, evaluate_macro_gate
 from .omega_quant_engine import evaluate_omega_quant
 from .titan_sovereign_engine import evaluate_titan_sovereign
 from .aegis_sovereign_engine import evaluate_aegis_sovereign
+from .hyper_aegis_engine import evaluate_hyper_aegis
 
 MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
 MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
@@ -472,12 +473,13 @@ async def run_arena_bot_backtest(
     bar_sec = INTERVAL_SECONDS[tf]
     days_clean = max(7, min(365, int(days)))
 
-    # Select symbols to backtest (cap to 5 symbols for fast, responsive execution on VPS)
+    # Select symbols to backtest (cap to 5 symbols for standard bots; 14 symbols for high-breadth Hyper Aegis)
     raw_wl = [str(s).upper().strip() for s in (cfg.get("watchlist") or ["BTCUSDT", "ETHUSDT", "SOLUSDT"]) if s]
     if symbol and symbol.upper() != "ALL":
         symbols = [symbol.upper().strip()]
     else:
-        symbols = raw_wl[:5]
+        max_wl = 14 if stype == "hyper_aegis_triple" else 5
+        symbols = raw_wl[:max_wl]
 
     needs_btc = stype in (
         "pair_btc_catchup",
@@ -488,6 +490,7 @@ async def run_arena_bot_backtest(
         "market_neutral_basket",
         "titan_sovereign_dual",
         "aegis_breathing_1h",
+        "hyper_aegis_triple",
     )
     needs_htf_1h = stype in (
         "mtf_pullback_sniper",
@@ -509,8 +512,9 @@ async def run_arena_bot_backtest(
         "pair_btc_catchup",
         "titan_sovereign_dual",
         "aegis_breathing_1h",
+        "hyper_aegis_triple",
     )
-    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h")
+    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple")
     needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
@@ -750,7 +754,8 @@ async def run_arena_bot_backtest(
             btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", h4_cutoff, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
 
             # Fast zero-parity-loss pre-skip: if BTC 4h macro compass is MACRO_CHOP, strict-macro bots never enter
-            if btc_4h and (stype in MACRO_STRICT_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h")):
+            m_info = None
+            if btc_4h and (stype in MACRO_STRICT_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple")):
                 m_key = int(btc_4h[-1].time)
                 m_info = macro_4h_cache.get(m_key)
                 if m_info is None:
@@ -760,6 +765,23 @@ async def run_arena_bot_backtest(
                     continue
                 if stype == "aegis_breathing_1h" and float(m_info.get("adx", 0.0) or 0.0) < 22.0:
                     continue
+                if stype == "hyper_aegis_triple" and float(m_info.get("adx", 0.0) or 0.0) < 20.0:
+                    continue
+
+            # Extra zero-parity-loss speedup for 14-coin hyper_aegis_triple:
+            # Skip bar immediately if neither a fresh 1H bar closed nor BTC moved >= 0.70% in last 45m!
+            btc_15_impulse_ok = True
+            if stype == "hyper_aegis_triple":
+                btc_15_impulse_ok = False
+                if btc_ltf and len(btc_ltf) >= 4:
+                    bc3 = float(btc_ltf[-4].close)
+                    if bc3 > 0 and abs((float(btc_ltf[-1].close) - bc3) / bc3 * 100.0) >= 0.70:
+                        btc_15_impulse_ok = True
+                fresh_btc_1h = bool(btc_1h and last_1h_seen.get("_BTC_H1") != int(btc_1h[-1].time))
+                if not fresh_btc_1h and not btc_15_impulse_ok:
+                    continue
+                if btc_1h:
+                    last_1h_seen["_BTC_H1"] = int(btc_1h[-1].time)
 
             if stype == "directional_rs_rotator":
                 cmap = {}
@@ -846,6 +868,25 @@ async def run_arena_bot_backtest(
                                     min_rr=float(cfg.get("min_rr", 3.5)),
                                     rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
                                 )
+                    elif stype == "hyper_aegis_triple":
+                        if c_1h and len(c_1h) >= 55:
+                            h1_t = int(c_1h[-1].time)
+                            is_fresh_1h = last_1h_seen.get(s) != h1_t
+                            if is_fresh_1h:
+                                last_1h_seen[s] = h1_t
+                            if is_fresh_1h or btc_15_impulse_ok:
+                                sig = evaluate_hyper_aegis(
+                                    symbol=s,
+                                    candles_15m=c_ltf,
+                                    htf_1h_candles=c_1h,
+                                    btc_15m_candles=btc_ltf,
+                                    btc_4h_candles=btc_4h,
+                                    btc_1h_candles=btc_1h,
+                                    live_price=live_p,
+                                    min_rr=float(cfg.get("min_rr", 3.5)),
+                                    eval_1h_alphas=is_fresh_1h,
+                                    macro_info=m_info,
+                                )
                     elif stype == "omega_self_learning":
                         sig = evaluate_omega_quant(
                             symbol=s,
@@ -887,9 +928,10 @@ async def run_arena_bot_backtest(
                     break
                 if s in open_syms:
                     continue
-                if stype in ("ensemble_committee", "aegis_breathing_1h"):
+                if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple"):
+                    cap_n = 3 if stype == "hyper_aegis_triple" else 2
                     same_dir = sum(1 for p in o_pos if p["side"] == sig["direction"])
-                    if same_dir >= 2:
+                    if same_dir >= cap_n:
                         continue
 
                 # Global Macro Regime & Anti-Chop Compass Gate (BTC 4h) — 1:1 with live scan_bot
