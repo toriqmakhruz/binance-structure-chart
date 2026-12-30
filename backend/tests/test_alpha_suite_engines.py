@@ -284,7 +284,7 @@ def test_all_three_new_bots_registered_in_arena():
         assert tpl["default_config"]["timeframe"] == "15m"
 
     svc = BotArenaService()
-    assert len(svc.bots) == len(BOT_TEMPLATES) == 9
+    assert len(svc.bots) == len(BOT_TEMPLATES) == 10
     for bot_id in ("leader_laggard", "apex_regime_rider"):
         assert bot_id in svc.bots
         _, label = svc._compute_effective_risk_pct(svc.bots[bot_id])

@@ -80,6 +80,7 @@ interface BotArenaWorkspaceProps {
 type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
+  'vortex_squeeze',
   'hyper_aegis',
   'aegis_sovereign',
   'titan_sovereign',
@@ -1846,6 +1847,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           const topIds = (data?.leaderboard || []).slice(0, 5).map((r) => r.id)
           const pinned = Array.from(
             new Set([
+              'vortex_squeeze',
               'hyper_aegis',
               'aegis_sovereign',
               'titan_sovereign',

@@ -32,6 +32,7 @@ from .omega_quant_engine import evaluate_omega_quant
 from .titan_sovereign_engine import evaluate_titan_sovereign
 from .aegis_sovereign_engine import evaluate_aegis_sovereign
 from .hyper_aegis_engine import evaluate_hyper_aegis
+from .vortex_squeeze_engine import evaluate_vortex_squeeze
 
 MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
 MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
@@ -491,6 +492,7 @@ async def run_arena_bot_backtest(
         "titan_sovereign_dual",
         "aegis_breathing_1h",
         "hyper_aegis_triple",
+        "vortex_squeeze_chop",
     )
     needs_htf_1h = stype in (
         "mtf_pullback_sniper",
@@ -513,9 +515,10 @@ async def run_arena_bot_backtest(
         "titan_sovereign_dual",
         "aegis_breathing_1h",
         "hyper_aegis_triple",
+        "vortex_squeeze_chop",
     )
-    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple")
-    needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning")
+    needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop")
+    needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning", "vortex_squeeze_chop")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
         "ensemble_committee",
@@ -753,20 +756,25 @@ async def run_arena_bot_backtest(
             btc_1h = _adv_slice(htf_1h_map["BTCUSDT"], h1_times["BTCUSDT"], h1_ptr, "BTCUSDT", h1_cutoff, 120) if ("BTCUSDT" in htf_1h_map and needs_htf_1h) else None
             btc_4h = _adv_slice(htf_4h_map["BTCUSDT"], h4_times["BTCUSDT"], h4_ptr, "BTCUSDT", h4_cutoff, 120) if ("BTCUSDT" in htf_4h_map and needs_btc_4h) else None
 
-            # Fast zero-parity-loss pre-skip: if BTC 4h macro compass is MACRO_CHOP, strict-macro bots never enter
+            # Fast zero-parity-loss pre-skip: if BTC 4h macro compass is MACRO_CHOP, strict-macro bots never enter;
+            # conversely, vortex_squeeze_chop ONLY enters when BTC 4h is MACRO_CHOP or ADX < 20.0!
             m_info = None
-            if btc_4h and (stype in MACRO_STRICT_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple")):
+            if btc_4h and (stype in MACRO_STRICT_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop")):
                 m_key = int(btc_4h[-1].time)
                 m_info = macro_4h_cache.get(m_key)
                 if m_info is None:
                     m_info = classify_macro_regime(btc_4h)
                     macro_4h_cache[m_key] = m_info
-                if m_info.get("regime") == "MACRO_CHOP":
-                    continue
-                if stype == "aegis_breathing_1h" and float(m_info.get("adx", 0.0) or 0.0) < 22.0:
-                    continue
-                if stype == "hyper_aegis_triple" and float(m_info.get("adx", 0.0) or 0.0) < 20.0:
-                    continue
+                if stype == "vortex_squeeze_chop":
+                    if m_info.get("regime") != "MACRO_CHOP" and float(m_info.get("adx", 0.0) or 0.0) >= 20.0:
+                        continue
+                else:
+                    if m_info.get("regime") == "MACRO_CHOP":
+                        continue
+                    if stype == "aegis_breathing_1h" and float(m_info.get("adx", 0.0) or 0.0) < 22.0:
+                        continue
+                    if stype == "hyper_aegis_triple" and float(m_info.get("adx", 0.0) or 0.0) < 20.0:
+                        continue
 
             # Extra zero-parity-loss speedup for 14-coin hyper_aegis_triple:
             # Skip bar immediately if neither a fresh 1H bar closed nor BTC moved >= 0.70% in last 45m!
@@ -887,6 +895,22 @@ async def run_arena_bot_backtest(
                                     eval_1h_alphas=is_fresh_1h,
                                     macro_info=m_info,
                                 )
+                    elif stype == "vortex_squeeze_chop":
+                        if c_1h and len(c_1h) >= 75 and c_4h and len(c_4h) >= 55:
+                            h1_t = int(c_1h[-1].time)
+                            if last_1h_seen.get(s) != h1_t:
+                                last_1h_seen[s] = h1_t
+                                sig = evaluate_vortex_squeeze(
+                                    symbol=s,
+                                    htf_1h_candles=c_1h,
+                                    htf_4h_candles=c_4h,
+                                    btc_4h_candles=btc_4h,
+                                    btc_1h_candles=btc_1h,
+                                    live_price=live_p,
+                                    min_rr=float(cfg.get("min_rr", 3.5)),
+                                    rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
+                                    macro_info=m_info,
+                                )
                     elif stype == "omega_self_learning":
                         sig = evaluate_omega_quant(
                             symbol=s,
@@ -928,7 +952,7 @@ async def run_arena_bot_backtest(
                     break
                 if s in open_syms:
                     continue
-                if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple"):
+                if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop"):
                     cap_n = 3 if stype == "hyper_aegis_triple" else 2
                     same_dir = sum(1 for p in o_pos if p["side"] == sig["direction"])
                     if same_dir >= cap_n:

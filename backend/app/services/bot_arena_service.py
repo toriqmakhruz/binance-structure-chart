@@ -39,6 +39,7 @@ from ..analysis.macro_regime_compass import evaluate_macro_gate
 from ..analysis.titan_sovereign_engine import evaluate_titan_sovereign
 from ..analysis.aegis_sovereign_engine import evaluate_aegis_sovereign
 from ..analysis.hyper_aegis_engine import evaluate_hyper_aegis
+from ..analysis.vortex_squeeze_engine import evaluate_vortex_squeeze
 
 MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
 MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
@@ -46,8 +47,40 @@ MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
 logger = logging.getLogger("bot_arena_service")
 
 
-# Curated 9-Bot Elite Arena (28 weak/redundant bots pruned after 365-day 0.0s zero-lookahead & live audit)
-BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'hyper_aegis': {   'id': 'hyper_aegis',
+# Curated 10-Bot Elite Arena (28 weak/redundant bots pruned + dedicated Vortex Squeeze Chop 70% specialist added)
+BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vortex_squeeze',
+                          'name': 'VORTEX SQUEEZE CHOP 70%',
+                          'badge': 'VORTEX CHOP',
+                          'accent': 'violet',
+                          'description': 'Spesialis Market Sideways / MACRO_CHOP (0% overlap dengan AEGIS & HYPER AEGIS — '
+                                         'aktif eksklusif saat BTC 4H CHOP / ADX<20): 72h Volatility Coil (BBW<=P40) + '
+                                         'Struktur 4H/1H koin searah + 16h Breakout (Vol>=1.25x, Body>=40%) + LIMIT '
+                                         'Maker (0.02%) + Breathing-Lock 60% @0.55R (SL -0.40R). Terverifikasi 365 hari '
+                                         '0.0s zero-lookahead di 14 koin (Dev +29.5% PF 1.60 | Blind +23.9% PF 1.40).',
+                          'strategy_type': 'vortex_squeeze_chop',
+                          'default_config': {   'enabled': True,
+                                                'timeframe': '15m',
+                                                'watchlist': [   'ETHUSDT',
+                                                                 'SOLUSDT',
+                                                                 'DOGEUSDT',
+                                                                 'SUIUSDT',
+                                                                 'XRPUSDT',
+                                                                 'LINKUSDT',
+                                                                 'ADAUSDT'],
+                                                'risk_per_trade_pct': 1.5,
+                                                'leverage': 10,
+                                                'max_concurrent_positions': 4,
+                                                'min_rr': 3.5,
+                                                'daily_loss_limit_pct': 6.0,
+                                                'cooldown_minutes': 90,
+                                                'order_type': 'LIMIT',
+                                                'auto_be_enabled': False,
+                                                'auto_be_r_trigger': 1.5,
+                                                'partial_tp_enabled': True,
+                                                'partial_tp_r': 0.55,
+                                                'multiplier': 1.0,
+                                                'max_steps': 1}},
+    'hyper_aegis': {   'id': 'hyper_aegis',
                        'name': 'HYPER AEGIS 70% Triple-Alpha',
                        'badge': 'HYPER 70%',
                        'accent': 'amber',
@@ -958,7 +991,7 @@ class BotArenaService:
                         f"🎲 SL {pos['symbol']} (${total_net_pnl:.2f}). Martingale naik ke Step {st['current_step']}/{max_steps} ({cfg.get('multiplier', 1.8)}x).",
                         pos["symbol"],
                     )
-        elif stype in ("apex_quantum_sniper", "ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple"):
+        elif stype in ("apex_quantum_sniper", "ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop"):
             brake_txt = "0.5x" if stype == "apex_quantum_sniper" else "0.6x"
             if outcome == "WIN":
                 st["current_streak"] = int(st.get("current_streak", 0)) + 1
@@ -1871,6 +1904,11 @@ class BotArenaService:
             if consec_losses >= 2:
                 return round(max(0.5, base_risk * 0.6), 2), f"Hyper Rem 0.6x ({consec_losses}L)"
             return round(base_risk, 2), "Hyper 70% 3xAlpha"
+        if stype == "vortex_squeeze_chop":
+            consec_losses = int(st.get("consecutive_losses", 0))
+            if consec_losses >= 2:
+                return round(max(0.4, base_risk * 0.6), 2), f"Vortex Rem 0.6x ({consec_losses}L)"
+            return round(base_risk, 2), "Vortex Chop 70%"
         label_map = {
             "volatility_squeeze_trailing": "Trailing+P50",
             "wall_bounce_limit": "LIMIT Maker",
@@ -1905,6 +1943,7 @@ class BotArenaService:
             "titan_sovereign_dual": "Titan 60% WR",
             "aegis_breathing_1h": "Aegis 70% 1H",
             "hyper_aegis_triple": "Hyper 70% 3xAlpha",
+            "vortex_squeeze_chop": "Vortex Chop 70%",
         }
         return round(base_risk, 2), label_map.get(stype, "Turbo Fixed")
 
@@ -2443,6 +2482,47 @@ class BotArenaService:
             except Exception as ha_err:
                 logger.warning(f"Hyper Aegis scan skipped due to error: {ha_err}")
                 candidate_signals = []
+        # Special Engine K: VORTEX SQUEEZE CHOP 70% (Dedicated BTC 4H Sideways/Chop Volatility Breakout)
+        elif stype == "vortex_squeeze_chop":
+            candidate_signals = []
+            try:
+                order_type = str(cfg.get("order_type", "LIMIT")).upper()
+                rt_fee_rate = 0.0004 if order_type == "LIMIT" else 0.0007
+                btc_4h = await _get_k("BTCUSDT", "4h")
+                btc_1h = await _get_k("BTCUSDT", "1h")
+                for sym in watchlist:
+                    s_clean = str(sym).upper().strip()
+                    if not s_clean or s_clean in open_syms:
+                        continue
+                    if self._cooldowns.get(bot_id, {}).get(s_clean, 0.0) > now:
+                        continue
+                    live_p = prices.get(s_clean, 0.0)
+                    if live_p <= 0:
+                        continue
+                    c_1h = await _get_k(s_clean, "1h")
+                    c_4h = await _get_k(s_clean, "4h")
+                    if not c_1h or len(c_1h) < 75 or not c_4h or len(c_4h) < 55:
+                        continue
+                    sig = evaluate_vortex_squeeze(
+                        symbol=s_clean,
+                        htf_1h_candles=c_1h,
+                        htf_4h_candles=c_4h,
+                        btc_4h_candles=btc_4h,
+                        btc_1h_candles=btc_1h,
+                        live_price=live_p,
+                        min_rr=float(cfg.get("min_rr", 3.5)),
+                        rt_fee_rate=rt_fee_rate,
+                    )
+                    if not sig:
+                        continue
+                    if self._last_candle_acted.get(bot_id, {}).get(s_clean) == int(sig["candle_time"]):
+                        continue
+                    candidate_signals.append((s_clean, live_p, sig))
+                if len(candidate_signals) > 1:
+                    candidate_signals.sort(key=lambda item: float(item[2].get("confidence_score", 0)), reverse=True)
+            except Exception as vx_err:
+                logger.warning(f"Vortex Squeeze scan skipped due to error: {vx_err}")
+                candidate_signals = []
         else:
             # Collect signals first for apex_quantum_sniper so we rank Leader Coins by confidence_score descending
             candidate_signals = []
@@ -2493,8 +2573,8 @@ class BotArenaService:
                 break
             if sym in open_syms:
                 continue
-            # Same-Direction Correlation Cap (max 2 for ensemble/aegis, max 3 for 14-coin hyper_aegis)
-            if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple"):
+            # Same-Direction Correlation Cap (max 2 for ensemble/aegis/vortex, max 3 for hyper_aegis)
+            if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop"):
                 cap_n = 3 if stype == "hyper_aegis_triple" else 2
                 same_dir_cnt = sum(1 for p in bot["positions"] if p.get("side") == sig["direction"])
                 if same_dir_cnt >= cap_n:

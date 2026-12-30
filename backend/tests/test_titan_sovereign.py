@@ -82,7 +82,7 @@ def test_titan_sovereign_registered_as_bot_35_in_arena():
     assert cfg["partial_tp_r"] == 0.85
     assert cfg["min_rr"] == 3.2
     svc = BotArenaService()
-    assert len(svc.bots) == len(BOT_TEMPLATES) == 9
+    assert len(svc.bots) == len(BOT_TEMPLATES) == 10
     assert "titan_sovereign" in svc.bots
     _, lbl = svc._compute_effective_risk_pct(svc.bots["titan_sovereign"])
     assert lbl == "Titan 60% WR"
