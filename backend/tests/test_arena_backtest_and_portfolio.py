@@ -59,7 +59,7 @@ def test_backtest_bar_sim_conservative_sl_and_partial_tp_be():
 
 def test_portfolio_simulator_detects_overlap_and_symbol_lock():
     svc = BotArenaService()
-    b1 = svc.bots["rsi_master"]
+    b1 = svc.bots["hyper_aegis"]
     b2 = svc.bots["rsi_range_shift"]
     b3 = svc.bots["omega_quant"]
 
@@ -82,7 +82,7 @@ def test_portfolio_simulator_detects_overlap_and_symbol_lock():
 
     res = simulate_arena_portfolio(
         svc,
-        bot_ids=["rsi_master", "rsi_range_shift", "omega_quant"],
+        bot_ids=["hyper_aegis", "rsi_range_shift", "omega_quant"],
         total_capital=600.0,
         allocation_mode="equal",
         prevent_symbol_collision=True,
@@ -123,7 +123,7 @@ def test_session_killzone_uses_candle_timestamp_and_timestop_is_anti_stagnant():
 
     # 2. Verify session_killzone evaluates London candle timestamp (09:00 UTC) regardless of current wall clock
     svc = BotArenaService()
-    bot = svc.bots["session_killzone"]
+    bot = {"strategy_type": "session_killzone_breakout", "config": {"min_rr": 2.0, "order_type": "MARKET"}}
     # 2026-11-10 09:00 UTC = 1794301200 (London Killzone 07-11 UTC)
     end_ts = 1794301200
     candles = []

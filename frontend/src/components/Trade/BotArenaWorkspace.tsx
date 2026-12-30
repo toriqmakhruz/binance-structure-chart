@@ -80,36 +80,15 @@ interface BotArenaWorkspaceProps {
 type ArenaTabId = string
 
 const ARENA_BOT_ORDER = [
-  'omega_quant',
-  'darwin_meta',
-  'macro_turtle',
-  'market_neutral',
-  'vpvr_auction',
-  'apex_quantum',
-  'smc_master',
-  'smc_sweep_choch',
-  'smc_bos_ote',
-  'turbo_scalp',
-  'snowball',
-  'martingale',
-  'sweep_sniper',
-  'whale_contrarian',
-  'wall_bounce',
-  'grid_harvester',
-  'vol_squeeze',
-  'pair_catchup',
-  'mtf_pullback',
-  'session_killzone',
-  'regime_switcher',
-  'ensemble_committee',
-  'funding_harvester',
-  'sr_master',
-  'sr_bounce',
-  'sr_flip',
-  'rsi_master',
-  'rsi_divergence',
+  'hyper_aegis',
+  'aegis_sovereign',
+  'titan_sovereign',
   'rsi_range_shift',
-  'rsi_failure_swing'
+  'leader_laggard',
+  'ensemble_committee',
+  'pair_catchup',
+  'omega_quant',
+  'apex_regime_rider'
 ] as const
 
 const ACCENT_MAP: Record<ArenaAccent, {
@@ -1764,7 +1743,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           </div>
           <div>
             <h1 className="text-sm font-black tracking-wide text-white">
-              Bot Arena Control Center — {(data?.leaderboard?.length || 37)} Bot Independen
+              Bot Arena Control Center — {(data?.leaderboard?.length || 9)} Bot Elite Terkurasi
             </h1>
             <p className="text-[11px] text-slate-400">
               Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing &amp; hitungan fee asli Binance Futures
@@ -1815,7 +1794,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5" />
-          <span>🏆 Leaderboard ({data?.leaderboard?.length || 30})</span>
+          <span>🏆 Leaderboard ({data?.leaderboard?.length || 9})</span>
         </button>
 
         <button
@@ -1852,7 +1831,7 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           }}
           className="bg-[#151b28] border border-sky-500/40 hover:border-sky-400 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-sky-200 outline-none cursor-pointer shrink-0"
         >
-          <option value="">⚡ Pilih Bot Cepat ({data?.leaderboard?.length || 30})...</option>
+          <option value="">⚡ Pilih Bot Cepat ({data?.leaderboard?.length || 9})...</option>
           {(data?.leaderboard || []).map((r) => (
             <option key={r.id} value={r.id}>
               #{r.rank} {r.badge} — {r.roi_pct >= 0 ? '+' : ''}{r.roi_pct.toFixed(1)}% ({r.enabled ? 'RUN' : 'OFF'})

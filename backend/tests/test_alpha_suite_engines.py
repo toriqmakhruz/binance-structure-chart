@@ -277,15 +277,15 @@ def test_apex_regime_rider_squeeze_release_long_with_runner_exit():
 # 4. ARENA REGISTRATION & COMPATIBILITY TEST
 # =====================================================================
 def test_all_three_new_bots_registered_in_arena():
-    for bot_id in ("spot_led_alpha", "leader_laggard", "apex_regime_rider"):
+    for bot_id in ("leader_laggard", "apex_regime_rider"):
         assert bot_id in BOT_TEMPLATES
         tpl = BOT_TEMPLATES[bot_id]
         assert tpl["accent"] in ("emerald", "amber", "cyan", "rose", "violet")
         assert tpl["default_config"]["timeframe"] == "15m"
 
     svc = BotArenaService()
-    assert len(svc.bots) >= 34
-    for bot_id in ("spot_led_alpha", "leader_laggard", "apex_regime_rider"):
+    assert len(svc.bots) == len(BOT_TEMPLATES) == 9
+    for bot_id in ("leader_laggard", "apex_regime_rider"):
         assert bot_id in svc.bots
         _, label = svc._compute_effective_risk_pct(svc.bots[bot_id])
         assert label != "Turbo Fixed"
