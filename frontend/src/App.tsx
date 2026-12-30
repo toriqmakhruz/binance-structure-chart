@@ -153,12 +153,12 @@ export function App() {
     readStoredJson<LayerVisibility>('cp_layer_visibility', DEFAULT_VISIBILITY, true)
   )
 
-  // Active Workspace: 'chart' | 'news' | 'arena'
-  const [activeWorkspace, setActiveWorkspace] = useState<'chart' | 'news' | 'arena'>('chart')
+  // Active Workspace: 'arena' (Primary Bot Trading Home) | 'chart' | 'news'
+  const [activeWorkspace, setActiveWorkspace] = useState<'chart' | 'news' | 'arena'>('arena')
 
   useEffect(() => {
     const handleOpenWorkspace = (e: any) => {
-      if (e?.detail === 'news' || e?.detail === 'chart') {
+      if (e?.detail === 'news' || e?.detail === 'chart' || e?.detail === 'arena') {
         setActiveWorkspace(e.detail)
       }
     }
@@ -1371,7 +1371,7 @@ export function App() {
         streamStatus={streamStatus}
         onOpenLiquidityMatrix={() => setIsLiquidityMatrixOpen(true)}
         activeWorkspace={activeWorkspace}
-        onToggleNewsWorkspace={() => setActiveWorkspace((prev) => (prev === 'news' ? 'chart' : 'news'))}
+        onToggleNewsWorkspace={() => setActiveWorkspace((prev) => (prev === 'news' ? 'arena' : 'news'))}
         onToggleArenaWorkspace={() => setActiveWorkspace((prev) => (prev === 'arena' ? 'chart' : 'arena'))}
       />
 
@@ -1480,37 +1480,39 @@ export function App() {
           </ErrorBoundary>
         </main>
 
-        {/* Right: Collapsible Navigation Sidebar (Indeks, Setup Valid, Kalkulator, Watchlist) */}
-        <ErrorBoundary fallbackTitle="Sidebar Terkendala">
-          <RightSidebar
-            symbol={symbol}
-            timeframe={timeframe}
-            market={market}
-            settings={settings}
-            candles={candles}
-            movement={analysis?.movement}
-            trendStrength={analysis?.trend_strength}
-            smc={analysis?.smc}
-            forecast={
-              (analysis?.symbol?.toUpperCase() === symbol.toUpperCase() || Boolean(currentLockedSetup) || Boolean(selectedRadarSetup))
-                ? effectiveForecast
-                : undefined
-            }
-            patterns={analysis?.patterns?.patterns}
-            currentPrice={lastCandle?.close}
-            lockedSetups={lockedSetups}
-            openInterest={analysis?.open_interest}
-            fundingRate={analysis?.funding_rate}
-            onSelectSymbol={handleSelectSymbol}
-            onOpenTrade={handleOpenTrade}
-            onPositionClosed={(closedSym) => {
-              unlockSetup(closedSym, 'Posisi ditutup. Box setup chart kembali ke analisa dinamis.')
-              setTradeRefreshSeq((prev) => prev + 1)
-              loadAnalysis(symbol, timeframe, market, settings)
-            }}
-            onUnlockSetup={(symToUnlock) => unlockSetup(symToUnlock || symbol, 'Kunci box setup chart dilepas manual.')}
-          />
-        </ErrorBoundary>
+        {/* Right: Collapsible Navigation Sidebar (Only shown in Chart/News view so Bot Arena enjoys 100% full-width canvas) */}
+        {activeWorkspace !== 'arena' && (
+          <ErrorBoundary fallbackTitle="Sidebar Terkendala">
+            <RightSidebar
+              symbol={symbol}
+              timeframe={timeframe}
+              market={market}
+              settings={settings}
+              candles={candles}
+              movement={analysis?.movement}
+              trendStrength={analysis?.trend_strength}
+              smc={analysis?.smc}
+              forecast={
+                (analysis?.symbol?.toUpperCase() === symbol.toUpperCase() || Boolean(currentLockedSetup) || Boolean(selectedRadarSetup))
+                  ? effectiveForecast
+                  : undefined
+              }
+              patterns={analysis?.patterns?.patterns}
+              currentPrice={lastCandle?.close}
+              lockedSetups={lockedSetups}
+              openInterest={analysis?.open_interest}
+              fundingRate={analysis?.funding_rate}
+              onSelectSymbol={handleSelectSymbol}
+              onOpenTrade={handleOpenTrade}
+              onPositionClosed={(closedSym) => {
+                unlockSetup(closedSym, 'Posisi ditutup. Box setup chart kembali ke analisa dinamis.')
+                setTradeRefreshSeq((prev) => prev + 1)
+                loadAnalysis(symbol, timeframe, market, settings)
+              }}
+              onUnlockSetup={(symToUnlock) => unlockSetup(symToUnlock || symbol, 'Kunci box setup chart dilepas manual.')}
+            />
+          </ErrorBoundary>
+        )}
       </div>
 
       {/* Symbol Search Modal */}

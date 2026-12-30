@@ -1756,31 +1756,32 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
 
   return (
     <div className="w-full h-full flex flex-col bg-[#0b0e14] text-slate-200 overflow-hidden select-none">
-      {/* Top Arena Header */}
+      {/* Top Arena Header (Primary Bot Trading Home) */}
       <div className="px-5 py-3 bg-[#111621] border-b border-[#253044] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center space-x-3">
-          <button
-            type="button"
-            onClick={onBackToChart}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2232] hover:bg-[#232e44] border border-[#2f3d58] text-slate-300 text-xs font-semibold cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Chart</span>
-          </button>
-          <div className="flex items-center space-x-2">
-            <Trophy className="w-5 h-5 text-amber-400" />
-            <div>
-              <h1 className="text-sm font-black tracking-wide text-white">
-                Bot Arena Control Center — {(data?.leaderboard?.length || 30)} Bot Independen
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing & hitungan fee asli Binance Futures
-              </p>
-            </div>
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-500 to-yellow-300 flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
+            <Trophy className="w-4.5 h-4.5 text-slate-950" />
+          </div>
+          <div>
+            <h1 className="text-sm font-black tracking-wide text-white">
+              Bot Arena Control Center — {(data?.leaderboard?.length || 37)} Bot Independen
+            </h1>
+            <p className="text-[11px] text-slate-400">
+              Semua bot berjalan otomatis 24/7 secara terpisah dengan modal virtual masing-masing &amp; hitungan fee asli Binance Futures
+            </p>
           </div>
         </div>
 
         <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={onBackToChart}
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1a2232] hover:bg-[#232e44] border border-[#2f3d58] text-slate-200 text-xs font-semibold cursor-pointer"
+            title="Buka Chart Analisa & Indikator"
+          >
+            <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
+            <span>Chart Analisa</span>
+          </button>
           <button
             type="button"
             onClick={handleScanAll}
@@ -1866,6 +1867,9 @@ export const BotArenaWorkspace: React.FC<BotArenaWorkspaceProps> = ({
           const topIds = (data?.leaderboard || []).slice(0, 5).map((r) => r.id)
           const pinned = Array.from(
             new Set([
+              'hyper_aegis',
+              'aegis_sovereign',
+              'titan_sovereign',
               'omega_quant',
               ...topIds,
               ...(activeTab !== 'leaderboard' && activeTab !== 'analytics' && activeTab !== 'portfolio' ? [activeTab] : [])

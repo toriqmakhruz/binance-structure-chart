@@ -188,7 +188,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onOpenSettings,
   streamStatus = 'OFFLINE',
   onOpenLiquidityMatrix,
-  activeWorkspace = 'chart',
+  activeWorkspace = 'arena',
   onToggleNewsWorkspace,
   onToggleArenaWorkspace
 }) => {
@@ -332,9 +332,55 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       className="w-12 bg-[#111620] border-r border-[#21262d] flex flex-col justify-between items-center py-2 select-none z-30 shrink-0 relative h-full overflow-visible"
     >
       {/* ========================================================================= */}
-      {/* --- TOP SECTION: Symbol, Timeframe, Engine Mode, Layout Dropdown & Trade --- */}
+      {/* --- TOP SECTION: Primary Bot Arena & Chart Switcher + Market Tools --- */}
       {/* ========================================================================= */}
       <div className="flex flex-col items-center space-y-1 w-full relative">
+        {/* 0. PRIMARY HOME: Bot Arena Control Center */}
+        {onToggleArenaWorkspace && (
+          <button
+            type="button"
+            title="Bot Arena Control Center (Panel Utama)"
+            onClick={() => {
+              setActiveFlyout('none')
+              if (activeWorkspace !== 'arena') {
+                window.dispatchEvent(new CustomEvent('cp_open_workspace', { detail: 'arena' }))
+              }
+            }}
+            className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
+              activeWorkspace === 'arena'
+                ? 'bg-[#f0b90b] text-slate-950 shadow-md shadow-amber-500/20 font-bold'
+                : 'text-amber-400 hover:text-amber-300 hover:bg-[#1a202c]'
+            }`}
+          >
+            <Bot className="w-4 h-4" />
+            <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+              Bot Arena Control Center <span className="text-amber-400 font-bold">(Utama)</span>
+            </div>
+          </button>
+        )}
+
+        {/* 0B. Chart Workspace Switcher */}
+        <button
+          type="button"
+          title="Chart Analisa & Indikator"
+          onClick={() => {
+            setActiveFlyout('none')
+            window.dispatchEvent(new CustomEvent('cp_open_workspace', { detail: 'chart' }))
+          }}
+          className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
+            activeWorkspace === 'chart'
+              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/50 font-bold'
+              : 'text-slate-400 hover:text-white hover:bg-[#1a202c]'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4" />
+          <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
+            Chart Analisa &amp; Indikator
+          </div>
+        </button>
+
+        <div className="w-6 h-px bg-[#21262d] my-0.5" />
+
         {/* 1. Symbol Search Button */}
         <button
           type="button"
@@ -939,7 +985,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         {onToggleNewsWorkspace && (
           <button
             type="button"
-            title={activeWorkspace === 'news' ? 'Kembali ke Chart' : 'Buka Halaman News & Sentimen Pasar'}
+            title={activeWorkspace === 'news' ? 'Kembali ke Bot Arena' : 'Buka Halaman News & Sentimen Pasar'}
             onClick={onToggleNewsWorkspace}
             className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
               activeWorkspace === 'news'
@@ -949,7 +995,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           >
             <Newspaper className="w-4 h-4" />
             <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-              {activeWorkspace === 'news' ? 'Kembali ke Chart Trading' : 'Halaman News & Sentimen Pasar (Live)'}
+              {activeWorkspace === 'news' ? 'Kembali ke Bot Arena' : 'Halaman News & Sentimen Pasar (Live)'}
             </div>
           </button>
         )}
@@ -980,27 +1026,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <Database className="w-4 h-4 text-cyan-400" />
             <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
               Order Matrix (DOM) • Whales vs Ritel & Titik SL Riil
-            </div>
-          </button>
-        )}
-
-        {/* Unified Bot Arena Control Center */}
-        {onToggleArenaWorkspace && (
-          <button
-            type="button"
-            title="Bot Arena Control Center (Semua Bot & Leaderboard)"
-            onClick={onToggleArenaWorkspace}
-            className={`p-2 rounded-lg transition-all relative group cursor-pointer ${
-              activeWorkspace === 'arena'
-                ? 'text-amber-300 bg-amber-500/20 border border-amber-500/50'
-                : 'text-amber-400/90 hover:text-amber-300 hover:bg-[#1a202c]'
-            }`}
-          >
-            <Bot className="w-4 h-4" />
-            <div className="absolute left-14 top-1/2 -translate-y-1/2 bg-[#1f242c] text-white text-xs px-2.5 py-1 rounded shadow-lg border border-[#30363d] whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50">
-              {activeWorkspace === 'arena'
-                ? 'Kembali ke Chart Trading'
-                : 'Bot Arena Control Center — Semua Bot & Leaderboard'}
             </div>
           </button>
         )}
