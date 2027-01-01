@@ -114,10 +114,13 @@ export interface MovementMetrics {
 export interface ForecastPoint {
   time: number
   expected_price: number
+  upper_bound_50?: number | null
+  lower_bound_50?: number | null
   upper_bound_80: number
   lower_bound_80: number
   upper_bound_95: number
   lower_bound_95: number
+  event_expanded?: boolean
 }
 
 export interface ForecastScenario {
@@ -138,6 +141,46 @@ export interface ForecastScenario {
   path: { time: number; price: number }[]
 }
 
+export interface UpcomingMacroEvent {
+  timestamp: number
+  title: string
+  short_label: string
+  country: string
+  impact: string
+  category?: string
+  forecast?: string
+  previous?: string
+  hours_away?: number
+  in_horizon?: boolean
+  source?: string
+}
+
+export interface ForecastNewsImpact {
+  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL'
+  score: number
+  live_prob_tilt: number
+  recent_articles_6h: number
+  high_impact_6h: number
+  top_headline?: string | null
+  fear_greed_value?: number
+  fear_greed_label?: string
+}
+
+export interface ForecastQuantDiagnostics {
+  btc_4h_regime: string
+  btc_4h_adx: number
+  coin_4h_bias: string
+  coin_1h_bias: string
+  orderflow_ema12_pct: number
+  ewma_sigma_1bar_pct: number
+  ewma_sigma_horizon_pct: number
+  q80_mult: number
+  q95_mult: number
+  event_variance_expanded: boolean
+  pre_event_haircut_active: boolean
+  event_warning?: string | null
+}
+
 export interface ForecastResult {
   horizon_candles: number
   predicted_trend: string
@@ -146,11 +189,73 @@ export interface ForecastResult {
   confidence_pct?: number
   forecast_probability?: number | null
   historical_win_rate?: number | null
+  conviction_tier?: 'HIGH' | 'MODERATE' | 'NEUTRAL' | string | null
+  p_up_pct?: number | null
+  p_down_pct?: number | null
+  target_reach_prob_pct?: number | null
+  target_price_zone?: number | null
+  invalidation_price_zone?: number | null
   model_calibration_status?: string
   model_assumptions?: string
   cone_points: ForecastPoint[]
   scenarios: ForecastScenario[]
   structural_target?: number
+  upcoming_events?: UpcomingMacroEvent[]
+  news_impact?: ForecastNewsImpact | null
+  quant_diagnostics?: ForecastQuantDiagnostics | null
+}
+
+export interface ForecastBacktestMarker {
+  time: number
+  time_str: string
+  price: number
+  direction: 'BULLISH' | 'BEARISH'
+  tier: 'HIGH' | 'MODERATE'
+  probability_pct: number
+  target_price: number
+  invalidation_price: number
+  actual_end_price: number
+  outcome: 'RIGHT' | 'WRONG'
+  target_zone_hit: boolean
+  in_cone_80: boolean
+  macro_event?: string | null
+}
+
+export interface ForecastBacktest1YResponse {
+  success: boolean
+  message?: string
+  symbol: string
+  timeframe: string
+  market: string
+  horizon_candles: number
+  horizon_hours: number
+  days_requested: number
+  actual_days: number
+  elapsed_sec: number
+  model_name: string
+  zero_lookahead_verified: boolean
+  summary: {
+    total_windows: number
+    directional_calls: number
+    neutral_skipped: number
+    sym_right: number
+    sym_wrong: number
+    sym_unresolved: number
+    sym_accuracy_pct: number
+    target_right: number
+    target_wrong: number
+    target_unresolved: number
+    target_accuracy_pct: number
+    cone80_coverage_pct: number
+    cone95_coverage_pct: number
+    brier_score: number
+    brier_skill_pct: number
+  }
+  tier_stats: Record<string, { calls: number; sym_right: number; sym_wrong: number; sym_accuracy_pct: number; tgt_right: number; tgt_wrong: number; tgt_accuracy_pct: number }>
+  direction_stats: Record<string, { calls: number; sym_right: number; sym_wrong: number; sym_accuracy_pct: number; tgt_right: number; tgt_wrong: number; tgt_accuracy_pct: number }>
+  event_comparison: Record<string, { windows: number; cone80_hit: number; cone80_pct: number; sym_right: number; sym_wrong: number; sym_accuracy_pct: number }>
+  monthly_stats: Array<{ month: string; windows: number; cone80_hit: number; cone80_pct: number; sym_right: number; sym_wrong: number; sym_accuracy_pct: number; tgt_right: number; tgt_wrong: number; tgt_accuracy_pct: number }>
+  recent_markers: ForecastBacktestMarker[]
 }
 
 export interface AnalysisMetadata {

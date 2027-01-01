@@ -15,6 +15,9 @@ from ..analysis.forecast_engine import ForecastEngine
 from ..analysis.trend_strength_engine import TrendStrengthEngine
 from ..analysis.smart_risk_engine import SmartRiskEngine
 from ..analysis.smart_divergence_engine import detect_smart_divergence
+from ..analysis.macro_event_calendar import merge_upcoming_events, summarize_live_news_sentiment
+from ..analysis.quant_forecast_engine import run_forecast_backtest_1y
+from ..services.news_service import news_service
 
 logger = logging.getLogger("api_routes")
 
@@ -25,7 +28,12 @@ def _run_analysis_engines(
     fvg_min_pct: float,
     forecast_horizon: int,
     setup_mode: str = "standard",
-    htf_trend: Optional[str] = None
+    htf_trend: Optional[str] = None,
+    btc_4h_candles: Optional[List[Candle]] = None,
+    htf_4h_candles: Optional[List[Candle]] = None,
+    htf_1h_candles: Optional[List[Candle]] = None,
+    upcoming_events: Optional[List[Dict[str, Any]]] = None,
+    news_sentiment: Optional[Dict[str, Any]] = None,
 ):
     """Run SMC, pattern, movement, and forecast engines uniformly."""
     smc_engine = SmcEngine(swing_length=swing_length, fvg_min_pct=fvg_min_pct)
@@ -45,7 +53,12 @@ def _run_analysis_engines(
         movement=movement_res,
         horizon=forecast_horizon,
         setup_mode=setup_mode,
-        htf_trend=htf_trend
+        htf_trend=htf_trend,
+        btc_4h_candles=btc_4h_candles,
+        htf_4h_candles=htf_4h_candles,
+        htf_1h_candles=htf_1h_candles,
+        upcoming_events=upcoming_events,
+        news_sentiment=news_sentiment,
     )
     return smc_engine, smc_res, pattern_res, movement_res, forecast_res
 
@@ -165,14 +178,81 @@ async def get_full_analysis(
             except Exception as htf_err:
                 logger.warning(f"Failed to fetch HTF data: {htf_err}")
 
-        # 3. Run analysis engines (with setup_mode and optional htf_trend)
+        # 2b. Fetch strictly causal MTF candles + upcoming Macro Calendar / Live News for Calibrated Quant Forecast
+        btc_4h_candles = None
+        own_4h_candles = candles if tf_clean == "4h" else None
+        own_1h_candles = candles if tf_clean == "1h" else None
+        upcoming_events: List[Dict[str, Any]] = []
+        news_sentiment: Optional[Dict[str, Any]] = None
+
+        try:
+            async def _safe_k(s: str, iv: str, mkt: str):
+                try:
+                    c_out, _ = await binance_service.get_klines(symbol=s, interval=iv, limit=120, market=mkt)
+                    return c_out
+                except Exception:
+                    return None
+
+            async def _safe_news():
+                try:
+                    return await asyncio.wait_for(news_service.get_news_feed(force_refresh=False), timeout=2.5)
+                except Exception:
+                    return None
+
+            f_tasks = [_safe_k("BTCUSDT", "4h", "futures"), _safe_news()]
+            need_own_4h = own_4h_candles is None
+            need_own_1h = own_1h_candles is None and tf_clean != "4h"
+            if need_own_4h:
+                f_tasks.append(_safe_k(symbol, "4h", market))
+            if need_own_1h:
+                f_tasks.append(_safe_k(symbol, "1h", market))
+
+            f_res = await asyncio.gather(*f_tasks, return_exceptions=True)
+            btc_4h_candles = f_res[0] if not isinstance(f_res[0], Exception) else None
+            news_payload = f_res[1] if not isinstance(f_res[1], Exception) else None
+            idx_ptr = 2
+            if need_own_4h:
+                own_4h_candles = f_res[idx_ptr] if not isinstance(f_res[idx_ptr], Exception) else None
+                idx_ptr += 1
+            if need_own_1h:
+                own_1h_candles = f_res[idx_ptr] if not isinstance(f_res[idx_ptr], Exception) else None
+
+            bar_sec = int(candles[-1].time - candles[-2].time) if len(candles) >= 2 else 3600
+            bar_sec = bar_sec if bar_sec > 0 else 3600
+            last_ts = int(candles[-1].time)
+            horizon_end_ts = last_ts + forecast_horizon * bar_sec
+            live_cal = (news_payload or {}).get("macro_calendar") if isinstance(news_payload, dict) else None
+            live_arts = (news_payload or {}).get("articles") if isinstance(news_payload, dict) else None
+            live_fg = (news_payload or {}).get("fear_greed") if isinstance(news_payload, dict) else None
+
+            upcoming_events = merge_upcoming_events(
+                now_ts=last_ts,
+                horizon_end_ts=horizon_end_ts,
+                live_calendar=live_cal,
+                lookahead_extra_sec=7 * 86400,
+            )
+            news_sentiment = summarize_live_news_sentiment(
+                symbol=symbol,
+                live_articles=live_arts,
+                fear_greed=live_fg,
+                now_ts=last_ts,
+            )
+        except Exception as qf_err:
+            logger.debug(f"Quant forecast context skipped: {qf_err}")
+
+        # 3. Run analysis engines (with setup_mode, htf_trend & calibrated Quant Forecast context)
         smc_engine, smc_res, pattern_res, movement_res, forecast_res = _run_analysis_engines(
             candles=candles,
             swing_length=swing_length,
             fvg_min_pct=fvg_min_pct,
             forecast_horizon=forecast_horizon,
             setup_mode=setup_mode,
-            htf_trend=htf_trend_val
+            htf_trend=htf_trend_val,
+            btc_4h_candles=btc_4h_candles,
+            htf_4h_candles=own_4h_candles,
+            htf_1h_candles=own_1h_candles,
+            upcoming_events=upcoming_events,
+            news_sentiment=news_sentiment,
         )
 
         # 4. Calculate Comprehensive Quantitative Trend Strength (TSI)
@@ -723,6 +803,35 @@ async def get_whale_sentiment_matrix(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Gagal mengambil Whale Sentiment Matrix: {str(e)}"
+        )
+
+
+@router.get("/forecast/backtest")
+async def get_forecast_backtest_1y(
+    symbol: str = Query("BTCUSDT", pattern=r"^[A-Za-z0-9]{3,16}$"),
+    timeframe: str = Query("1h", pattern="^(15m|1h|4h)$"),
+    horizon: int = Query(12, ge=6, le=36),
+    days: int = Query(365, ge=30, le=365),
+    market: str = Query("futures", pattern="^(spot|futures)$"),
+):
+    """
+    Run 100% strict 0.0-second zero-lookahead 1-Year Purged Walk-Forward Forecast Backtest.
+    Returns exact counts of Right vs Wrong (Benar vs Salah), Tier A+/B breakdown, Cone 80%/95% coverage,
+    Brier Score, Normal vs Macro Event Days (FOMC/CPI/NFP), Monthly breakdown, and recent chart markers.
+    """
+    try:
+        return await run_forecast_backtest_1y(
+            symbol=symbol,
+            timeframe=timeframe,
+            horizon=horizon,
+            days=days,
+            market=market,
+        )
+    except Exception as e:
+        logger.error(f"Forecast 1Y backtest failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Gagal menjalankan backtest forecast 1 tahun: {str(e)}"
         )
 
 

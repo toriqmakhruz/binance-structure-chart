@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { Crosshair, Layers, Search, Database, Clock } from 'lucide-react'
+import { Crosshair, Layers, Search, Database, Clock, Compass } from 'lucide-react'
 import { LightweightChart } from './LightweightChart'
 import { PaneLayerDropdown } from './PaneLayerDropdown'
+import { ForecastQuantModal } from './ForecastQuantModal'
 import { WhaleSentimentHUD } from '../HUD/WhaleSentimentHUD'
 import { InTradeCopilotHUD } from '../HUD/InTradeCopilotHUD'
 import { BtcAnchorBadge } from '../HUD/BtcAnchorBadge'
@@ -13,6 +14,7 @@ import {
   SmcAnalysisResult,
   PatternAnalysisResult,
   ForecastResult,
+  ForecastBacktestMarker,
   FullAnalysisResponse,
   LayerVisibility,
   DrawingToolType,
@@ -389,6 +391,14 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     } catch { }
     return DEFAULT_PANE_TFS
   })
+  const [isForecastModalOpen, setIsForecastModalOpen] = useState(false)
+  const [showForecastMarkers, setShowForecastMarkers] = useState(false)
+  const [forecastBacktestMarkers, setForecastBacktestMarkers] = useState<ForecastBacktestMarker[]>([])
+
+  useEffect(() => {
+    setForecastBacktestMarkers([])
+    setShowForecastMarkers(false)
+  }, [symbol, timeframe])
 
   const handlePaneTfChange = (chartId: string, newTf: string) => {
     const isPrimaryPane = chartId === 'chart-1' || chartId === 'chart-main'
@@ -510,6 +520,39 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
                 <span className="lg:hidden">DOM</span>
               </button>
             )}
+
+            {/* Quantum Forecast & 1-Year Audit Pill */}
+            {isPrimary && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setIsForecastModalOpen(true)
+                }}
+                className={`flex items-center space-x-1 px-1.5 py-0.5 rounded border text-[9.5px] sm:text-[10px] font-bold transition-all cursor-pointer shrink-0 shadow-sm ${
+                  forecast?.predicted_trend === 'BULLISH'
+                    ? 'bg-emerald-950/50 hover:bg-emerald-900/50 text-emerald-300 border-emerald-500/50'
+                    : forecast?.predicted_trend === 'BEARISH'
+                      ? 'bg-rose-950/50 hover:bg-rose-900/50 text-rose-300 border-rose-500/50'
+                      : 'bg-amber-950/40 hover:bg-amber-900/50 text-amber-300 border-amber-500/50'
+                }`}
+                title="Buka Quantum Forecast Matematis, Jadwal Berita Makro & Audit Backtest 1 Tahun (Benar vs Salah)"
+              >
+                <Compass className="w-3 h-3 shrink-0" />
+                <span>
+                  {forecast?.predicted_trend === 'BULLISH'
+                    ? `BULL ${forecast.forecast_probability ? `${forecast.forecast_probability.toFixed(0)}%` : ''}`
+                    : forecast?.predicted_trend === 'BEARISH'
+                      ? `BEAR ${forecast.forecast_probability ? `${forecast.forecast_probability.toFixed(0)}%` : ''}`
+                      : 'FORECAST 1Y'}
+                </span>
+                {forecast?.upcoming_events && forecast.upcoming_events.some((ev) => ev.in_horizon && ev.impact === 'HIGH') && (
+                  <span className="px-1 rounded bg-amber-500/30 text-amber-200 text-[8.5px] font-black">
+                    ⚡NEWS
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Right: BTC Anchor Pill + Sync Toggles + Timeframe Dropdown */}
@@ -587,6 +630,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
               smc={smc}
               patterns={patterns}
               forecast={forecast}
+              forecastMarkers={showForecastMarkers ? forecastBacktestMarkers : undefined}
               htfOverlay={htfOverlay}
               visibility={paneVis}
               autoFibSettings={autoFibSettings}
@@ -679,6 +723,21 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
                   onToggleLayer('whaleSentimentMatrix')
                 }
               }}
+            />
+          )}
+
+          {/* Quantum Forecast & 1-Year Backtest Scorecard Modal */}
+          {isPrimary && (
+            <ForecastQuantModal
+              isOpen={isForecastModalOpen}
+              onClose={() => setIsForecastModalOpen(false)}
+              symbol={symbol}
+              timeframe={timeframe}
+              market={market}
+              forecast={forecast}
+              showMarkersOnChart={showForecastMarkers}
+              onToggleMarkersOnChart={setShowForecastMarkers}
+              onBacktestResult={(m) => setForecastBacktestMarkers(m)}
             />
           )}
         </div>

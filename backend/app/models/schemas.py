@@ -106,10 +106,13 @@ class MovementMetrics(BaseModel):
 class ForecastPoint(BaseModel):
     time: int
     expected_price: float
+    upper_bound_50: Optional[float] = None
+    lower_bound_50: Optional[float] = None
     upper_bound_80: float
     lower_bound_80: float
     upper_bound_95: float
     lower_bound_95: float
+    event_expanded: bool = False
 
 class ForecastScenario(BaseModel):
     name: str                    # 'Bullish Breakout', 'Bearish Breakdown', 'Mean Reversion'
@@ -135,11 +138,20 @@ class ForecastResult(BaseModel):
     confidence_pct: float        # Legacy alias for backward compatibility
     forecast_probability: Optional[float] = None
     historical_win_rate: Optional[float] = None
+    conviction_tier: Optional[str] = None  # 'HIGH' | 'MODERATE' | 'NEUTRAL'
+    p_up_pct: Optional[float] = None
+    p_down_pct: Optional[float] = None
+    target_reach_prob_pct: Optional[float] = None
+    target_price_zone: Optional[float] = None
+    invalidation_price_zone: Optional[float] = None
     model_calibration_status: str = "UNCALIBRATED_HEURISTIC"
     model_assumptions: str = "Drift-adjusted ATR cone. Probabilities omitted until out-of-sample calibration."
     cone_points: List[ForecastPoint]
     scenarios: List[ForecastScenario]
     structural_target: Optional[float] = None
+    upcoming_events: List[Dict[str, Any]] = []
+    news_impact: Optional[Dict[str, Any]] = None
+    quant_diagnostics: Optional[Dict[str, Any]] = None
 
 class AnalysisMetadata(BaseModel):
     symbol: str

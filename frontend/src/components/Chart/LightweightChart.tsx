@@ -14,6 +14,7 @@ import {
   SmcAnalysisResult,
   PatternAnalysisResult,
   ForecastResult,
+  ForecastBacktestMarker,
   LayerVisibility,
   DrawingToolType,
   DrawingItem,
@@ -58,6 +59,7 @@ interface LightweightChartProps {
   smc?: SmcAnalysisResult
   patterns?: PatternAnalysisResult
   forecast?: ForecastResult
+  forecastMarkers?: ForecastBacktestMarker[]
   htfOverlay?: any
   visibility: LayerVisibility
   autoFibSettings?: AutoFibSettings
@@ -90,6 +92,7 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
   smc,
   patterns,
   forecast,
+  forecastMarkers,
   htfOverlay,
   visibility,
   autoFibSettings,
@@ -4410,52 +4413,54 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
       }
     }
 
-    // E. Render Forecast Confidence Cone & Trajectory
+    // E. Render Calibrated Quant Forecast Cone (50%/80%/95% EWMA Fat-Tail) + Upcoming Macro News Markers
     if (forecast && visibility.forecastCone && forecast.cone_points.length > 0) {
       const points = forecast.cone_points
+      const isBull = forecast.predicted_trend === 'BULLISH'
+      const isBear = forecast.predicted_trend === 'BEARISH'
+      const rgb = isBull ? '16, 185, 129' : isBear ? '244, 63, 94' : '240, 185, 11'
+      const strokeHex = isBull ? '#10b981' : isBear ? '#f43f5e' : '#f0b90b'
 
-      // 95% Confidence Cone Polygon
-      ctx.beginPath()
-      let firstPoint = true
-      points.forEach((pt) => {
-        const coord = resolveCoord(pt.time, pt.upper_bound_95)
-        if (coord) {
-          if (firstPoint) { ctx.moveTo(coord.x, coord.y); firstPoint = false }
-          else { ctx.lineTo(coord.x, coord.y) }
+      const drawBand = (
+        getUpper: (pt: typeof points[number]) => number | null | undefined,
+        getLower: (pt: typeof points[number]) => number | null | undefined,
+        fillStyle: string
+      ) => {
+        ctx.beginPath()
+        let first = true
+        points.forEach((pt) => {
+          const uv = getUpper(pt)
+          if (uv == null) return
+          const coord = resolveCoord(pt.time, uv)
+          if (coord) {
+            if (first) { ctx.moveTo(coord.x, coord.y); first = false }
+            else { ctx.lineTo(coord.x, coord.y) }
+          }
+        })
+        for (let i = points.length - 1; i >= 0; i--) {
+          const lv = getLower(points[i])
+          if (lv == null) continue
+          const coord = resolveCoord(points[i].time, lv)
+          if (coord) ctx.lineTo(coord.x, coord.y)
         }
-      })
-      for (let i = points.length - 1; i >= 0; i--) {
-        const coord = resolveCoord(points[i].time, points[i].lower_bound_95)
-        if (coord) ctx.lineTo(coord.x, coord.y)
+        if (!first) {
+          ctx.closePath()
+          ctx.fillStyle = fillStyle
+          ctx.fill()
+        }
       }
-      ctx.closePath()
-      ctx.fillStyle = 'rgba(240, 185, 11, 0.08)'
-      ctx.fill()
 
-      // 80% Confidence Cone Polygon
-      ctx.beginPath()
-      firstPoint = true
-      points.forEach((pt) => {
-        const coord = resolveCoord(pt.time, pt.upper_bound_80)
-        if (coord) {
-          if (firstPoint) { ctx.moveTo(coord.x, coord.y); firstPoint = false }
-          else { ctx.lineTo(coord.x, coord.y) }
-        }
-      })
-      for (let i = points.length - 1; i >= 0; i--) {
-        const coord = resolveCoord(points[i].time, points[i].lower_bound_80)
-        if (coord) ctx.lineTo(coord.x, coord.y)
-      }
-      ctx.closePath()
-      ctx.fillStyle = 'rgba(240, 185, 11, 0.16)'
-      ctx.fill()
+      // 95% Outer Fat-Tail Cone, 80% Primary Cone, and 50% Inner Core
+      drawBand((pt) => pt.upper_bound_95, (pt) => pt.lower_bound_95, `rgba(${rgb}, 0.07)`)
+      drawBand((pt) => pt.upper_bound_80, (pt) => pt.lower_bound_80, `rgba(${rgb}, 0.14)`)
+      drawBand((pt) => pt.upper_bound_50, (pt) => pt.lower_bound_50, `rgba(${rgb}, 0.18)`)
 
       // Expected Trajectory Path Line
       ctx.beginPath()
       ctx.setLineDash([4, 3])
-      ctx.strokeStyle = '#f0b90b'
+      ctx.strokeStyle = strokeHex
       ctx.lineWidth = 2
-      firstPoint = true
+      let firstPoint = true
       points.forEach((pt) => {
         const coord = resolveCoord(pt.time, pt.expected_price)
         if (coord) {
@@ -4466,23 +4471,130 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
       ctx.stroke()
       ctx.setLineDash([])
 
-      // End forecast badge
+      // Target Zone (+0.8s) & Invalidation Zone (-0.8s) horizontal guide lines when directional conviction active
+      if ((isBull || isBear) && forecast.target_price_zone && forecast.invalidation_price_zone) {
+        const cStart = resolveCoord(points[0].time, points[0].expected_price)
+        const cEnd = resolveCoord(points[points.length - 1].time, points[points.length - 1].expected_price)
+        const yTgt = series.priceToCoordinate(forecast.target_price_zone)
+        const yInv = series.priceToCoordinate(forecast.invalidation_price_zone)
+        if (cStart && cEnd) {
+          if (yTgt !== null) {
+            ctx.beginPath()
+            ctx.setLineDash([3, 3])
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.75)'
+            ctx.lineWidth = 1.2
+            ctx.moveTo(cStart.x, yTgt)
+            ctx.lineTo(cEnd.x, yTgt)
+            ctx.stroke()
+            ctx.setLineDash([])
+            ctx.fillStyle = '#34d399'
+            ctx.font = 'bold 9.5px monospace'
+            ctx.fillText(`TGT $${formatPrice(forecast.target_price_zone)}`, cEnd.x + 6, yTgt + 3)
+          }
+          if (yInv !== null) {
+            ctx.beginPath()
+            ctx.setLineDash([3, 3])
+            ctx.strokeStyle = 'rgba(244, 63, 94, 0.75)'
+            ctx.lineWidth = 1.2
+            ctx.moveTo(cStart.x, yInv)
+            ctx.lineTo(cEnd.x, yInv)
+            ctx.stroke()
+            ctx.setLineDash([])
+            ctx.fillStyle = '#fb7185'
+            ctx.font = 'bold 9.5px monospace'
+            ctx.fillText(`INV $${formatPrice(forecast.invalidation_price_zone)}`, cEnd.x + 6, yInv + 3)
+          }
+        }
+      }
+
+      // Upcoming Macro News Vertical Markers inside Forecast Horizon (FOMC / CPI / NFP)
+      const horizonStartTs = points[0].time
+      const horizonEndTs = points[points.length - 1].time
+      const inHorizonEvs = (forecast.upcoming_events || []).filter(
+        (ev) => ev.timestamp >= horizonStartTs - 3600 && ev.timestamp <= horizonEndTs + 3600
+      )
+      inHorizonEvs.slice(0, 3).forEach((ev, evIdx) => {
+        const refPt = points.reduce((best, cur) =>
+          Math.abs(cur.time - ev.timestamp) < Math.abs(best.time - ev.timestamp) ? cur : best
+        , points[0])
+        const evCoord = resolveCoord(refPt.time, refPt.upper_bound_95)
+        const evLow = resolveCoord(refPt.time, refPt.lower_bound_95)
+        if (evCoord && evLow) {
+          const isHigh = ev.impact === 'HIGH'
+          ctx.save()
+          ctx.beginPath()
+          ctx.setLineDash([4, 4])
+          ctx.strokeStyle = isHigh ? 'rgba(251, 191, 36, 0.85)' : 'rgba(56, 189, 248, 0.65)'
+          ctx.lineWidth = 1.3
+          ctx.moveTo(evCoord.x, Math.max(18, evCoord.y - 24))
+          ctx.lineTo(evCoord.x, Math.min(height - 20, evLow.y + 14))
+          ctx.stroke()
+          ctx.setLineDash([])
+
+          const label = `⚡ ${ev.short_label || 'NEWS'} ${ev.hours_away != null ? `${ev.hours_away}j` : ''}`.trim()
+          ctx.font = 'bold 9.5px monospace'
+          const tw = ctx.measureText(label).width
+          const bx = Math.max(6, Math.min(width - tw - 78, evCoord.x - tw / 2 - 5))
+          const by = Math.max(12, evCoord.y - 36 - evIdx * 18)
+          ctx.fillStyle = isHigh ? 'rgba(120, 53, 15, 0.92)' : 'rgba(12, 74, 110, 0.90)'
+          ctx.strokeStyle = isHigh ? '#fbbf24' : '#38bdf8'
+          ctx.lineWidth = 1
+          ctx.fillRect(bx, by, tw + 10, 16)
+          ctx.strokeRect(bx, by, tw + 10, 16)
+          ctx.fillStyle = isHigh ? '#fef3c7' : '#e0f2fe'
+          ctx.fillText(label, bx + 5, by + 11)
+          ctx.restore()
+        }
+      })
+
+      // End forecast badge (with calibrated probability & tier!)
       const lastPt = points[points.length - 1]
       const endCoord = resolveCoord(lastPt.time, lastPt.expected_price)
       if (endCoord) {
-        ctx.fillStyle = '#f0b90b'
+        ctx.fillStyle = strokeHex
         ctx.beginPath()
         ctx.arc(endCoord.x, endCoord.y, 4, 0, Math.PI * 2)
         ctx.fill()
 
-        ctx.fillStyle = '#111620'
-        ctx.fillRect(endCoord.x + 8, endCoord.y - 10, 95, 20)
-        ctx.strokeStyle = '#f0b90b'
-        ctx.strokeRect(endCoord.x + 8, endCoord.y - 10, 95, 20)
-        ctx.fillStyle = '#f0b90b'
+        const probTag =
+          forecast.forecast_probability != null && forecast.conviction_tier && forecast.conviction_tier !== 'NEUTRAL'
+            ? ` (${forecast.forecast_probability.toFixed(0)}%)`
+            : ''
+        const endTxt = `$${formatPrice(lastPt.expected_price)}${probTag}`
         ctx.font = 'bold 10px monospace'
-        ctx.fillText(`$${formatPrice(lastPt.expected_price)}`, endCoord.x + 12, endCoord.y + 4)
+        const tw = ctx.measureText(endTxt).width
+        ctx.fillStyle = '#111620'
+        ctx.fillRect(endCoord.x + 8, endCoord.y - 10, tw + 10, 20)
+        ctx.strokeStyle = strokeHex
+        ctx.strokeRect(endCoord.x + 8, endCoord.y - 10, tw + 10, 20)
+        ctx.fillStyle = strokeHex
+        ctx.fillText(endTxt, endCoord.x + 13, endCoord.y + 4)
       }
+    }
+
+    // E2. Render Historical 1-Year Forecast Backtest Verification Markers (✅ Right / ❌ Wrong)
+    if (forecastMarkers && forecastMarkers.length > 0) {
+      forecastMarkers.forEach((mk) => {
+        const coord = resolveCoord(mk.time, mk.price)
+        if (!coord || coord.x < 10 || coord.x > width - 65) return
+        const isRight = mk.outcome === 'RIGHT'
+        const yOff = mk.direction === 'BULLISH' ? 14 : -14
+        const cy = Math.max(14, Math.min(height - 14, coord.y + yOff))
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(coord.x, cy, 7, 0, Math.PI * 2)
+        ctx.fillStyle = isRight ? 'rgba(16, 185, 129, 0.90)' : 'rgba(244, 63, 94, 0.90)'
+        ctx.fill()
+        ctx.strokeStyle = '#0b0e14'
+        ctx.lineWidth = 1.5
+        ctx.stroke()
+        ctx.fillStyle = '#ffffff'
+        ctx.font = 'bold 9px sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(isRight ? '✓' : '✕', coord.x, cy + 0.5)
+        ctx.restore()
+      })
     }
 
     // F. Render Forecast Scenarios Paths & Targets
@@ -5796,6 +5908,7 @@ export const LightweightChart: React.FC<LightweightChartProps> = ({
     visibility,
     htfOverlay,
     forecast,
+    forecastMarkers,
     drawings,
     selectedDrawingId,
     hoveredDrawingId,

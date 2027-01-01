@@ -6,6 +6,7 @@ from ..models.schemas import (
     SmcAnalysisResult, PatternAnalysisResult, MovementMetrics
 )
 from .utils import dynamic_round
+from .quant_forecast_engine import compute_live_quant_forecast
 
 class ForecastEngine:
     """
@@ -27,7 +28,12 @@ class ForecastEngine:
         movement: Optional[MovementMetrics] = None,
         horizon: Optional[int] = None,
         setup_mode: str = "standard",
-        htf_trend: Optional[str] = None
+        htf_trend: Optional[str] = None,
+        btc_4h_candles: Optional[List[Candle]] = None,
+        htf_4h_candles: Optional[List[Candle]] = None,
+        htf_1h_candles: Optional[List[Candle]] = None,
+        upcoming_events: Optional[List[Dict[str, Any]]] = None,
+        news_sentiment: Optional[Dict[str, Any]] = None,
     ) -> ForecastResult:
         h = horizon or self.default_horizon
         if len(candles) < 10:
@@ -119,6 +125,43 @@ class ForecastEngine:
             setup_mode=setup_mode,
             htf_trend=htf_trend
         )
+
+        # 4. Calibrated Triple-Barrier Quant + EWMA Fat-Tail + Event-Aware Upgrade
+        # Activated when strictly causal multi-timeframe candles (BTC 4H + Coin 4H) are supplied!
+        if btc_4h_candles and htf_4h_candles:
+            quant_out = compute_live_quant_forecast(
+                candles=candles,
+                btc_4h_candles=btc_4h_candles,
+                htf_4h_candles=htf_4h_candles,
+                htf_1h_candles=htf_1h_candles,
+                horizon=h,
+                upcoming_events=upcoming_events,
+                news_sentiment=news_sentiment,
+            )
+            if quant_out is not None:
+                return ForecastResult(
+                    horizon_candles=h,
+                    predicted_trend=quant_out["predicted_trend"],
+                    confluence_score=round(confluence_score, 1),
+                    confluence_bias=confluence_bias,
+                    confidence_pct=round(float(quant_out["forecast_probability"]), 1),
+                    forecast_probability=quant_out["forecast_probability"],
+                    historical_win_rate=quant_out["target_reach_prob_pct"],
+                    conviction_tier=quant_out["conviction_tier"],
+                    p_up_pct=quant_out["p_up_pct"],
+                    p_down_pct=quant_out["p_down_pct"],
+                    target_reach_prob_pct=quant_out["target_reach_prob_pct"],
+                    target_price_zone=quant_out["target_price_zone"],
+                    invalidation_price_zone=quant_out["invalidation_price_zone"],
+                    model_calibration_status=quant_out["model_calibration_status"],
+                    model_assumptions=quant_out["model_assumptions"],
+                    cone_points=quant_out["cone_points"],
+                    scenarios=scenarios,
+                    structural_target=structural_target or quant_out["target_price_zone"],
+                    upcoming_events=quant_out["upcoming_events"],
+                    news_impact=quant_out["news_impact"],
+                    quant_diagnostics=quant_out["quant_diagnostics"],
+                )
 
         predicted_trend = "BULLISH" if bias_factor > 0.15 else ("BEARISH" if bias_factor < -0.15 else "NEUTRAL")
 

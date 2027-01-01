@@ -1475,6 +1475,28 @@ export async function simulateArenaPortfolio(
   return resp.json()
 }
 
+export async function fetchForecastBacktest1Y(
+  symbol: string,
+  timeframe: '15m' | '1h' | '4h' = '1h',
+  horizon = 12,
+  days = 365,
+  market: 'spot' | 'futures' = 'futures'
+): Promise<import('../types/analysis').ForecastBacktest1YResponse> {
+  const params = new URLSearchParams({
+    symbol: symbol.toUpperCase(),
+    timeframe,
+    horizon: String(horizon),
+    days: String(days),
+    market
+  })
+  const resp = await fetch(`${API_BASE}/forecast/backtest?${params.toString()}`)
+  if (!resp.ok) {
+    const errText = await resp.text()
+    throw new Error(errText || `HTTP ${resp.status}`)
+  }
+  return resp.json()
+}
+
 
 
 
