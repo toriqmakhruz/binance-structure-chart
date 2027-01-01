@@ -34,8 +34,8 @@ from .aegis_sovereign_engine import evaluate_aegis_sovereign
 from .hyper_aegis_engine import evaluate_hyper_aegis
 from .vortex_squeeze_engine import evaluate_vortex_squeeze
 
-MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
-MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
+MACRO_STRICT_STYPES: Tuple[str, ...] = ()
+MACRO_PULLBACK_STYPES: Tuple[str, ...] = ()
 
 INTERVAL_SECONDS: Dict[str, int] = {
     "1m": 60,
@@ -983,9 +983,6 @@ async def run_arena_bot_backtest(
 
                 is_long = sig["direction"] == "LONG"
                 sig_entry = float(sig["entry_price"])
-                if order_type == "LIMIT" and abs(sig_entry - live_p) / max(1e-9, live_p) < 0.0005:
-                    pb_offset = float(sig["sl_dist"]) * 0.14
-                    sig_entry = _round_price(live_p - pb_offset) if is_long else _round_price(live_p + pb_offset)
                 is_limit = order_type == "LIMIT" and (
                     (is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005)
                 )

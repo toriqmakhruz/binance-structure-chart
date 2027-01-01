@@ -41,8 +41,8 @@ from ..analysis.aegis_sovereign_engine import evaluate_aegis_sovereign
 from ..analysis.hyper_aegis_engine import evaluate_hyper_aegis
 from ..analysis.vortex_squeeze_engine import evaluate_vortex_squeeze
 
-MACRO_STRICT_STYPES = ("macro_swing_turtle", "directional_rs_rotator", "apex_regime_runner", "rsi_range_shift_only")
-MACRO_PULLBACK_STYPES = ("smc_institutional_master",)
+MACRO_STRICT_STYPES: Tuple[str, ...] = ()
+MACRO_PULLBACK_STYPES: Tuple[str, ...] = ()
 
 logger = logging.getLogger("bot_arena_service")
 
@@ -184,19 +184,19 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vort
                            'name': 'RSI Range-Shift Cardwell',
                            'badge': 'RSI 40/50',
                            'accent': 'rsi_cyan',
-                           'description': 'Anti-melawan tren (BTC 4h Macro Compass + 1h + 15m): Smart Pullback LIMIT '
-                                          'Maker (0.02%) di zona RSI 40-50/52-60 + Asymmetric Trailing Runner 3.2R.',
+                           'description': 'Anti-melawan tren (1h+15m): Uptrend 1h HANYA buy pantulan RSI 40-48; '
+                                          'Downtrend 1h HANYA sell penolakan RSI 52-60.',
                            'strategy_type': 'rsi_range_shift_only',
                            'default_config': {   'enabled': True,
                                                  'timeframe': '15m',
                                                  'watchlist': ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'DOGEUSDT', 'SUIUSDT'],
-                                                 'risk_per_trade_pct': 1.0,
+                                                 'risk_per_trade_pct': 2.0,
                                                  'leverage': 12,
-                                                 'max_concurrent_positions': 2,
-                                                 'min_rr': 3.2,
-                                                 'daily_loss_limit_pct': 6.0,
-                                                 'cooldown_minutes': 75,
-                                                 'order_type': 'LIMIT',
+                                                 'max_concurrent_positions': 3,
+                                                 'min_rr': 2.2,
+                                                 'daily_loss_limit_pct': 10.0,
+                                                 'cooldown_minutes': 25,
+                                                 'order_type': 'MARKET',
                                                  'auto_be_enabled': True,
                                                  'auto_be_r_trigger': 1.35,
                                                  'partial_tp_enabled': True,
@@ -207,9 +207,9 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vort
                           'name': 'LEADER-LAGGARD RS Rotator',
                           'badge': 'RS ROTATOR',
                           'accent': 'emerald',
-                          'description': 'Cross-Sectional Momentum Factor searah BTC 4h Macro & Anti-Chop Compass: '
-                                         'otomatis tidur saat BTC choppy, hanya LONG Top-2 Leader saat Macro Bull & '
-                                         'SHORT Bottom-2 Laggard saat Macro Bear.',
+                          'description': 'Cross-Sectional Momentum Factor searah rezim BTC (1h+15m): otomatis diam '
+                                         'saat BTC choppy, hanya LONG Top-2 koin terkuat (Leader) saat BTC bullish '
+                                         'dan hanya SHORT Bottom-2 koin terlemah (Laggard) saat BTC bearish.',
                           'strategy_type': 'directional_rs_rotator',
                           'default_config': {   'enabled': True,
                                                 'timeframe': '15m',
@@ -223,12 +223,12 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vort
                                                                  'BNBUSDT',
                                                                  'LINKUSDT',
                                                                  'ADAUSDT'],
-                                                'risk_per_trade_pct': 1.2,
+                                                'risk_per_trade_pct': 1.5,
                                                 'leverage': 10,
                                                 'max_concurrent_positions': 2,
-                                                'min_rr': 2.4,
+                                                'min_rr': 2.2,
                                                 'daily_loss_limit_pct': 6.0,
-                                                'cooldown_minutes': 60,
+                                                'cooldown_minutes': 45,
                                                 'order_type': 'MARKET',
                                                 'auto_be_enabled': True,
                                                 'auto_be_r_trigger': 1.2,
@@ -318,9 +318,9 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vort
                              'name': 'APEX REGIME RIDER Runner',
                              'badge': 'REGIME RIDER',
                              'accent': 'violet',
-                             'description': 'Evolusi juara Arena + BTC 4h Macro Compass + Smart Pullback LIMIT Maker '
-                                            '(0.02%): Cardwell RSI Regime 15m + tren 1h + Squeeze Release & Chandelier '
-                                            'Runner 4.2R.',
+                             'description': 'Evolusi juara #1 & #2 Arena: gabungkan Cardwell RSI Regime Shift 15m + '
+                                            'konfirmasi tren 1h + pelepasan Volatility Squeeze, lalu kunci profit '
+                                            'bertahap & biarkan sisa posisi berlari 4.2R lewat Chandelier Trailing Runner.',
                              'strategy_type': 'apex_regime_runner',
                              'default_config': {   'enabled': True,
                                                    'timeframe': '15m',
@@ -334,13 +334,13 @@ BOT_TEMPLATES: Dict[str, Dict[str, Any]] = {   'vortex_squeeze': {   'id': 'vort
                                                                     'BNBUSDT',
                                                                     'LINKUSDT',
                                                                     'ADAUSDT'],
-                                                   'risk_per_trade_pct': 1.0,
+                                                   'risk_per_trade_pct': 1.5,
                                                    'leverage': 10,
-                                                   'max_concurrent_positions': 2,
+                                                   'max_concurrent_positions': 3,
                                                    'min_rr': 2.5,
                                                    'daily_loss_limit_pct': 6.0,
-                                                   'cooldown_minutes': 60,
-                                                   'order_type': 'LIMIT',
+                                                   'cooldown_minutes': 45,
+                                                   'order_type': 'MARKET',
                                                    'auto_be_enabled': True,
                                                    'auto_be_r_trigger': 1.2,
                                                    'partial_tp_enabled': True,
@@ -1773,7 +1773,7 @@ class BotArenaService:
                 "rsi_range_shift_only": "range_shift",
                 "rsi_failure_swing_only": "failure_swing",
             }
-            res = evaluate_rsi_signal(
+            return evaluate_rsi_signal(
                 mode=rsi_mode_map[stype],
                 symbol=symbol,
                 htf_candles=htf_candles or [],
@@ -1782,9 +1782,6 @@ class BotArenaService:
                 min_rr=min_rr,
                 rt_fee_rate=rt_fee_rate,
             )
-            if res and stype == "rsi_range_shift_only":
-                res["trailing_enabled"] = True
-            return res
 
         # -----------------------------------------------------
         # MODEL 22: APEX Quantum Sniper (6-Layer Institutional Quant Pipeline)
@@ -2609,11 +2606,6 @@ class BotArenaService:
             is_long = sig["direction"] == "LONG"
 
             sig_entry = float(sig["entry_price"])
-            # Smart Pullback Maker-Limit: if bot uses LIMIT and signal didn't set a pullback entry yet,
-            # place resting limit at 0.14 * sl_dist retracement (0.02% Maker fee + improved entry price!)
-            if order_type == "LIMIT" and abs(sig_entry - live_p) / max(1e-9, live_p) < 0.0005:
-                pb_offset = float(sig["sl_dist"]) * 0.14
-                sig_entry = _round_price(live_p - pb_offset) if is_long else _round_price(live_p + pb_offset)
             is_pending_limit = (
                 order_type == "LIMIT"
                 and ((is_long and sig_entry < live_p * 0.9995) or (not is_long and sig_entry > live_p * 1.0005))

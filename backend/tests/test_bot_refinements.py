@@ -40,9 +40,9 @@ def test_default_configs_updated_only_for_target_bots():
     assert ec["cooldown_minutes"] == 40
     assert "DOGEUSDT" not in ec["watchlist"]
 
-    # Untouched & Fase-2 upgraded pod configs verified
-    assert BOT_TEMPLATES["rsi_range_shift"]["default_config"]["risk_per_trade_pct"] == 1.0
-    assert BOT_TEMPLATES["rsi_range_shift"]["default_config"]["order_type"] == "LIMIT"
+    # Original legacy pod configs verified (reverted Fase-2 LIMIT & risk tightening)
+    assert BOT_TEMPLATES["rsi_range_shift"]["default_config"]["risk_per_trade_pct"] == 2.0
+    assert BOT_TEMPLATES["rsi_range_shift"]["default_config"]["order_type"] == "MARKET"
     assert BOT_TEMPLATES["omega_quant"]["default_config"]["risk_per_trade_pct"] == 1.8
 
 
