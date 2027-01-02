@@ -33,6 +33,7 @@ from .titan_sovereign_engine import evaluate_titan_sovereign
 from .aegis_sovereign_engine import evaluate_aegis_sovereign
 from .hyper_aegis_engine import evaluate_hyper_aegis
 from .vortex_squeeze_engine import evaluate_vortex_squeeze
+from .sonic_impulse_engine import evaluate_sonic_impulse_5m
 
 MACRO_STRICT_STYPES: Tuple[str, ...] = ()
 MACRO_PULLBACK_STYPES: Tuple[str, ...] = ()
@@ -516,9 +517,10 @@ async def run_arena_bot_backtest(
         "aegis_breathing_1h",
         "hyper_aegis_triple",
         "vortex_squeeze_chop",
+        "sonic_impulse_5m",
     )
     needs_btc_4h = stype in MACRO_STRICT_STYPES or stype in MACRO_PULLBACK_STYPES or stype in ("titan_sovereign_dual", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop")
-    needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning", "vortex_squeeze_chop")
+    needs_htf_4h = stype in ("apex_quantum_sniper", "macro_swing_turtle", "omega_self_learning", "vortex_squeeze_chop", "sonic_impulse_5m")
     needs_spot = stype == "spot_led_basis_flow"
     needs_proxy_xray = stype in (
         "ensemble_committee",
@@ -911,6 +913,24 @@ async def run_arena_bot_backtest(
                                     rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
                                     macro_info=m_info,
                                 )
+                    elif stype == "sonic_impulse_5m":
+                        # Zero-parity-loss micro-bar pre-filter: skip quiet 5m bars in O(1)
+                        b_rng = float(bar.high) - float(bar.low)
+                        b_vol = float(bar.volume)
+                        if b_rng > 1e-12 and b_vol > 1e-12 and (abs(float(bar.close) - float(bar.open)) / b_rng) >= 0.45:
+                            b_dom = float(getattr(bar, "taker_buy_volume", 0.0) or 0.0) / b_vol
+                            if (float(bar.close) > float(bar.open) and b_dom >= 0.60) or (float(bar.close) < float(bar.open) and b_dom <= 0.40):
+                                if c_1h and len(c_1h) >= 55 and c_4h and len(c_4h) >= 55:
+                                    sig = evaluate_sonic_impulse_5m(
+                                        symbol=s,
+                                        candles_5m=c_ltf,
+                                        htf_1h_candles=c_1h,
+                                        htf_4h_candles=c_4h,
+                                        btc_1h_candles=btc_1h,
+                                        live_price=live_p,
+                                        min_rr=float(cfg.get("min_rr", 3.5)),
+                                        rt_fee_rate=0.0004 if order_type == "LIMIT" else 0.0007,
+                                    )
                     elif stype == "omega_self_learning":
                         sig = evaluate_omega_quant(
                             symbol=s,
@@ -952,7 +972,7 @@ async def run_arena_bot_backtest(
                     break
                 if s in open_syms:
                     continue
-                if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop"):
+                if stype in ("ensemble_committee", "aegis_breathing_1h", "hyper_aegis_triple", "vortex_squeeze_chop", "sonic_impulse_5m"):
                     cap_n = 3 if stype == "hyper_aegis_triple" else 2
                     same_dir = sum(1 for p in o_pos if p["side"] == sig["direction"])
                     if same_dir >= cap_n:

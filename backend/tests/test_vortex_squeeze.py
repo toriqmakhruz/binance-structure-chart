@@ -158,7 +158,7 @@ def test_vortex_squeeze_registered_in_arena():
     assert cfg["partial_tp_r"] == 0.55
     assert cfg["min_rr"] == 3.5
     svc = BotArenaService()
-    assert len(svc.bots) == len(BOT_TEMPLATES) == 10
+    assert len(svc.bots) == len(BOT_TEMPLATES) == 11
     assert "vortex_squeeze" in svc.bots
     _, lbl = svc._compute_effective_risk_pct(svc.bots["vortex_squeeze"])
     assert lbl == "Vortex Chop 70%"
